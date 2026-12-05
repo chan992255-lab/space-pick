@@ -1802,3 +1802,9 @@ button {
     height: 70px;
   }
 }
+
+@media (hover: hover) and (pointer: fine) {
+  .play-hint {
+    display: none;
+  }
+}
