@@ -1,19 +1,35 @@
 import { AudioEngine, TrackId } from './audio';
-import { EnemyKind, Hud, Mode, Result, UPGRADES, Upgrade } from './types';
-
-export const W = 390;
-export const H = 844;
-
-const PLAY_L = 22;
-const PLAY_R = W - 22;
-const PLAY_TOP = 150;
-const PLAY_BOTTOM = H - 46;
-
-const STAGE_SECONDS = 30;
-const BEST_KEY = 'spacepick.best.v1';
+import {
+  BALANCE_KEY,
+  BEST_KEY,
+  BalanceReport,
+  BossHud,
+  Card,
+  EnemyKind,
+  H,
+  Hud,
+  MISSION,
+  MODULES,
+  MissionKind,
+  Mode,
+  ModuleId,
+  PATH_OPTIONS,
+  PathOption,
+  PLAY,
+  Panel,
+  Result,
+  SectorStat,
+  TOTAL_SECTORS,
+  W,
+  WEAPONS,
+  WeaponId,
+} from './types';
+import { Loadout, rollCards, rollModule, weaponChoiceCards } from './upgrades';
+import { drawScene } from './view';
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 
 interface Palette {
   a: string;
@@ -23,35 +39,23 @@ interface Palette {
 }
 
 const PALETTES: Palette[] = [
-  { a: '#05030f', b: '#190b38', neb: '#6b3df0', accent: '#8b5cf6' }, // stage 1 — 보랏빛 성계
-  { a: '#01131a', b: '#063138', neb: '#12b8a6', accent: '#2ee6c8' }, // stage 2 — 청록 성운
-  { a: '#190208', b: '#3b0716', neb: '#ff2d6f', accent: '#ff5c8a' }, // stage 3 — 진홍 소행성대
-  { a: '#0a0208', b: '#2a0311', neb: '#ff1e3c', accent: '#ff3355' }, // boss — 보스 성역
+  { a: '#05030f', b: '#180b34', neb: '#6b3df0', accent: '#8b5cf6' },
+  { a: '#01131a', b: '#062b38', neb: '#12b8a6', accent: '#2ee6c8' },
+  { a: '#160210', b: '#36081e', neb: '#ff2d6f', accent: '#ff5c8a' },
+  { a: '#0a0518', b: '#241048', neb: '#8b5cf6', accent: '#a78bfa' },
+  { a: '#04121a', b: '#0b2f3f', neb: '#20e3ff', accent: '#67e8f9' },
+  { a: '#1a0410', b: '#3b0716', neb: '#ff3355', accent: '#ff5c7a' },
+  { a: '#12020a', b: '#2a0311', neb: '#ff1e3c', accent: '#ff3355' },
 ];
 
-const STAGE_SUB: Record<number, string> = {
-  1: '외곽 성계 · 정찰 함대',
-  2: '청록 성운 · 중장갑 함대',
-  3: '진홍 소행성대 · 자폭 부대',
-  4: '보스 성역',
-};
-
-interface Star {
+export interface Star {
   x: number;
   y: number;
   z: number;
   s: number;
 }
 
-interface Laser {
-  x: number;
-  y: number;
-  vy: number;
-  r: number;
-  dmg: number;
-}
-
-interface Missile {
+export interface PBullet {
   x: number;
   y: number;
   vx: number;
@@ -59,9 +63,16 @@ interface Missile {
   r: number;
   dmg: number;
   life: number;
+  pierce: number;
+  kind: 'cannon' | 'shotgun' | 'rail' | 'frag';
+  color: string;
+  hit: Set<number>;
+  chain: boolean;
+  split: boolean;
+  trail: number;
 }
 
-interface EBullet {
+export interface EBullet {
   x: number;
   y: number;
   vx: number;
@@ -69,14 +80,15 @@ interface EBullet {
   r: number;
   dmg: number;
   color: string;
+  grazed: boolean;
+  kind: 'normal' | 'sniper' | 'laser' | 'mine';
 }
 
-interface Enemy {
+export interface Enemy {
   id: number;
   kind: EnemyKind;
   x: number;
   y: number;
-  baseX: number;
   vx: number;
   vy: number;
   hp: number;
@@ -86,10 +98,55 @@ interface Enemy {
   t: number;
   phase: number;
   flash: number;
-  shieldCd: number;
+  anchorY: number;
+  aimState: 'none' | 'aim' | 'lock';
+  aimT: number;
+  aimAngle: number;
+  fireCd: number;
+  mineCd: number;
+  buffT: number;
+  burn: number;
+  burnTick: number;
+  shieldFacing: number;
+  guardT: number;
+  guardDown: boolean;
+  elite: boolean;
 }
 
-interface Particle {
+export interface Mine {
+  x: number;
+  y: number;
+  r: number;
+  hp: number;
+  timer: number;
+  max: number;
+  flash: number;
+}
+
+export interface Asteroid {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  hp: number;
+  maxHp: number;
+  rot: number;
+  rotV: number;
+  kind: 'rock' | 'crate';
+  flash: number;
+}
+
+export interface Pickup {
+  x: number;
+  y: number;
+  vy: number;
+  kind: 'hp' | 'energy';
+  life: number;
+  t: number;
+}
+
+export interface Particle {
   x: number;
   y: number;
   vx: number;
@@ -99,140 +156,302 @@ interface Particle {
   size: number;
   color: string;
   drag: number;
+  glow?: boolean;
 }
 
-interface Pop {
+export interface Pop {
   x: number;
   y: number;
   vy: number;
   life: number;
+  max: number;
   text: string;
   color: string;
+  size: number;
 }
 
-interface Player {
+export interface Arc {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  life: number;
+  max: number;
+  color: string;
+  width: number;
+  seed: number;
+}
+
+export interface LaserBeam {
   x: number;
   y: number;
-  r: number;
-  hp: number;
-  maxHp: number;
-  dmg: number;
-  fireInterval: number;
-  fireTimer: number;
-  missiles: number;
-  missileTimer: number;
-  shields: number;
-  speed: number;
-  invuln: number;
-  shieldAngle: number;
+  angle: number;
+  len: number;
+  width: number;
+  life: number;
+  max: number;
+  tick: number;
 }
 
-type BossPhase = 'enter' | 'fight' | 'dash' | 'return' | 'dying';
+export interface Ghost {
+  x: number;
+  y: number;
+  life: number;
+  max: number;
+}
 
-interface Boss {
+export interface DashZone {
+  x: number;
+  y: number;
+  life: number;
+  max: number;
+  tick: number;
+}
+
+export interface Convoy {
   x: number;
   y: number;
   hp: number;
   maxHp: number;
   t: number;
-  phase: BossPhase;
-  pat: number;
-  patT: number;
-  shotT: number;
-  burst: number;
   flash: number;
-  dashFromX: number;
-  dashFromY: number;
-  dashToX: number;
-  dashToY: number;
+  escaped: boolean;
+}
+
+export interface Elite {
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  t: number;
+  flash: number;
+  shotT: number;
+  pattern: number;
+  phase: number;
+  escaped: boolean;
+}
+
+export interface BossPart {
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  flash: number;
+}
+
+export interface Boss {
+  x: number;
+  y: number;
+  t: number;
+  phase: 'enter' | 'telegraph' | 'attack' | 'recover' | 'dying';
+  phaseT: number;
+  attack: 'fan' | 'laser' | 'burst' | 'spiral';
+  attackT: number;
+  shotT: number;
+  aimAngle: number;
+  aimT: number;
+  lockT: number;
+  flash: number;
+  enraged: boolean;
+  left: BossPart;
+  right: BossPart;
+  core: BossPart;
   deathT: number;
   exploded: number;
+  volley: number;
+  addT: number;
+}
+
+export interface Player {
+  x: number;
+  y: number;
+  r: number;
+  hp: number;
+  maxHp: number;
+  weapon: WeaponId;
+  modules: ModuleId[];
+  dmgMul: number;
+  fireMul: number;
+  speedMul: number;
+  speed: number;
+  dashMax: number;
+  dashRechargeMul: number;
+  dashCharges: number[];
+  dashT: number;
+  dashVX: number;
+  dashVY: number;
+  dirX: number;
+  dirY: number;
+  grazeBonus: number;
+  grazeMul: number;
+  killEnergyMul: number;
+  odDuration: number;
+  odClear: number;
+  nearBonus: number;
+  ghost: boolean;
+  railPierce: number;
+  orbChance: number;
+  counts: Record<string, number>;
+  fireTimer: number;
+  invuln: number;
+  hitFlash: number;
+  energy: number;
+  energyMax: number;
+  overdriveT: number;
+  moving: boolean;
+  tilt: number;
 }
 
 interface Handlers {
   onMode: (mode: Mode) => void;
-  onUpgrade: (choices: Upgrade[]) => void;
-  onGameOver: (r: Result) => void;
-  onClear: (r: Result) => void;
+  onCards: (cards: Card[], panel: Panel) => void;
+  onPaths: (paths: PathOption[]) => void;
+  onResult: (r: Result) => void;
 }
 
-const hexToRgb = (hex: string) => {
-  const h = hex.replace('#', '');
-  return [
-    parseInt(h.slice(0, 2), 16),
-    parseInt(h.slice(2, 4), 16),
-    parseInt(h.slice(4, 6), 16),
-  ] as [number, number, number];
+const ENEMY_STATS: Record<EnemyKind, { hp: number; r: number; score: number }> = {
+  chaser: { hp: 5, r: 12, score: 12 },
+  sniper: { hp: 6, r: 12, score: 18 },
+  shield: { hp: 15, r: 18, score: 24 },
+  support: { hp: 9, r: 14, score: 22 },
+  miner: { hp: 11, r: 16, score: 20 },
 };
 
-/** '#rrggbb' 와 'rgb(r,g,b)' 둘 다 파싱한다. */
-const parseColor = (color: string): [number, number, number] => {
-  if (color.startsWith('rgb')) {
-    const m = color.match(/\d+(\.\d+)?/g);
-    if (m && m.length >= 3) return [Number(m[0]), Number(m[1]), Number(m[2])];
-    return [0, 0, 0];
-  }
-  return hexToRgb(color);
+const MISSION_TIME: Record<MissionKind, number> = {
+  escort: 44,
+  elite: 60,
+  survival: 48,
+  debris: 48,
 };
 
-const mixColor = (a: string, b: string, t: number) => {
-  const ca = parseColor(a);
-  const cb = parseColor(b);
-  const k = clamp(t, 0, 1);
-  const r = Math.round(ca[0] + (cb[0] - ca[0]) * k);
-  const g = Math.round(ca[1] + (cb[1] - ca[1]) * k);
-  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * k);
-  return `rgb(${r},${g},${bl})`;
+/** 분기 없이 고정으로 진행되는 구역 */
+const FIXED_MISSION: Record<number, MissionKind> = { 3: 'survival', 5: 'escort' };
+
+type Formation = { kind: EnemyKind; dx: number; dy: number }[];
+
+const FORMATIONS: Record<string, Formation> = {
+  chase3: [
+    { kind: 'chaser', dx: 0, dy: 0 },
+    { kind: 'chaser', dx: -52, dy: 34 },
+    { kind: 'chaser', dx: 52, dy: 52 },
+  ],
+  snipePair: [
+    { kind: 'sniper', dx: -46, dy: 0 },
+    { kind: 'sniper', dx: 46, dy: 26 },
+    { kind: 'chaser', dx: 0, dy: 52 },
+  ],
+  shieldWall: [
+    { kind: 'shield', dx: -34, dy: 0 },
+    { kind: 'shield', dx: 42, dy: 26 },
+  ],
+  supportWall: [
+    { kind: 'support', dx: 0, dy: -30 },
+    { kind: 'shield', dx: -66, dy: 24 },
+    { kind: 'shield', dx: 66, dy: 24 },
+  ],
+  mineSweep: [
+    { kind: 'miner', dx: -36, dy: 0 },
+    { kind: 'chaser', dx: 56, dy: 40 },
+  ],
+  mixed: [
+    { kind: 'sniper', dx: -44, dy: 0 },
+    { kind: 'support', dx: 42, dy: -24 },
+    { kind: 'chaser', dx: 0, dy: 46 },
+  ],
 };
+
+const SECTOR_TITLES = [
+  '외곽 성계 · 잔해 항로',
+  '청록 성운 · 정찰 구역',
+  '진홍 소행성대',
+  '보랏빛 성계 · 정예 초계선',
+  '심우주 · 수송 항로',
+  '보스 성역 외곽',
+  '보스 성역',
+];
 
 export class Game {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  private audio: AudioEngine;
-  private handlers: Handlers;
-  private ratio = 1;
-  private raf = 0;
-  private last = 0;
-  private time = 0;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  audio: AudioEngine;
+  handlers: Handlers;
+  ratio = 1;
+  raf = 0;
+  last = 0;
+  time = 0;
+  elapsed = 0;
+  timeScale = 1;
 
   mode: Mode = 'title';
   hud: Hud;
-  choices: Upgrade[] = [];
+  cards: Card[] = [];
+  panel: Panel = { kicker: '', title: '', sub: '' };
+  paths: PathOption[] = [];
 
-  private player: Player = this.makePlayer();
-  private enemies: Enemy[] = [];
-  private lasers: Laser[] = [];
-  private missiles: Missile[] = [];
-  private ebullets: EBullet[] = [];
-  private particles: Particle[] = [];
-  private pops: Pop[] = [];
-  private stars: Star[] = [];
-  private boss: Boss | null = null;
+  player: Player;
+  enemies: Enemy[] = [];
+  bullets: PBullet[] = [];
+  ebullets: EBullet[] = [];
+  mines: Mine[] = [];
+  asteroids: Asteroid[] = [];
+  pickups: Pickup[] = [];
+  particles: Particle[] = [];
+  pops: Pop[] = [];
+  arcs: Arc[] = [];
+  lasers: LaserBeam[] = [];
+  ghosts: Ghost[] = [];
+  zones: DashZone[] = [];
+  stars: Star[] = [];
 
-  private score = 0;
-  private level = 1;
-  private nextLevelAt = 100;
-  private stage = 1;
-  private stageElapsed = 0;
-  private transition = 0;
-  private spawnTimer = 0.9;
-  private pendingUp = 0;
-  private best = 0;
+  boss: Boss | null = null;
+  convoy: Convoy | null = null;
+  elite: Elite | null = null;
+
+  score = 0;
+  best = 0;
+  kills = 0;
+  graze = 0;
+  combo = 0;
+  comboT = 0;
+  sector = 1;
+  mission: MissionKind = 'escort';
+  sectorElapsed = 0;
+  sectorDuration = 44;
+  sectorActive = false;
+  sectorBonus: 'weapon' | 'module' | null = null;
+  bonusState = '';
+  transitionT = 0;
+
+  private spawnTimer = 1.2;
+  private flow: ('bonus' | 'upgrade' | 'path' | 'next' | 'boss')[] = [];
   private banner = '';
   private bannerSub = '';
+  private bannerTone: 'normal' | 'warn' | 'good' = 'normal';
   private bannerT = 0;
-  private shake = 0;
-  private flash = 0;
-  private bestNew = false;
+  shake = 0;
+  flash = 0;
+  redFlash = 0;
+  overdriveFlash = 0;
 
-  private pal: Palette = { ...PALETTES[0] };
-  private palTarget = 0;
+  pal: Palette = { ...PALETTES[0] };
+  palTarget = 0;
 
   private dragging = false;
+  private dragId: number | null = null;
   private lastPx = 0;
   private lastPy = 0;
-  private keys = new Set<string>();
+  keys = new Set<string>();
   private enemyId = 1;
+  private stats: SectorStat[] = [];
+  private statKills = 0;
+  private statDealt = 0;
+  private statTaken = 0;
+  private runDealt = 0;
+  private runTaken = 0;
+  private bossStart = 0;
+  private bossSeconds = 0;
+  private bestNew = false;
+  balance: BalanceReport | null = null;
+  godMode = false;
 
   constructor(canvas: HTMLCanvasElement, audio: AudioEngine, handlers: Handlers) {
     this.canvas = canvas;
@@ -246,6 +465,7 @@ export class Game {
     } catch {
       this.best = 0;
     }
+    this.player = this.makePlayer('cannon');
     this.hud = this.emptyHud();
     this.initStars();
     this.resize();
@@ -255,22 +475,72 @@ export class Game {
     this.updateHud();
   }
 
-  private makePlayer(): Player {
+  // ---------------- setup ----------------
+
+  private makePlayer(weapon: WeaponId): Player {
     return {
       x: W / 2,
-      y: H - 120,
-      r: 13,
-      hp: 5,
-      maxHp: 5,
-      dmg: 1,
-      fireInterval: 0.2,
-      fireTimer: 0.1,
-      missiles: 1,
-      missileTimer: 0.8,
-      shields: 1,
-      speed: 320,
-      invuln: 0,
-      shieldAngle: 0,
+      y: PLAY.bottom - 70,
+      r: 11,
+      hp: 6,
+      maxHp: 6,
+      weapon,
+      modules: [],
+      dmgMul: 1,
+      fireMul: 1,
+      speedMul: 1,
+      speed: 310,
+      dashMax: 2,
+      dashRechargeMul: 1,
+      dashCharges: [0, 0],
+      dashT: 0,
+      dashVX: 0,
+      dashVY: 0,
+      dirX: 0,
+      dirY: -1,
+      grazeBonus: 0,
+      grazeMul: 1,
+      killEnergyMul: 1,
+      odDuration: 4.2,
+      odClear: 250,
+      nearBonus: 0,
+      ghost: false,
+      railPierce: 0,
+      orbChance: 0,
+      counts: {},
+      fireTimer: 0.15,
+      invuln: 1.2,
+      hitFlash: 0,
+      energy: 0,
+      energyMax: 100,
+      overdriveT: 0,
+      moving: false,
+      tilt: 0,
+    };
+  }
+
+  loadout(): Loadout {
+    const p = this.player;
+    return {
+      weapon: p.weapon,
+      modules: [...p.modules],
+      hp: p.hp,
+      maxHp: p.maxHp,
+      dmgMul: p.dmgMul,
+      fireMul: p.fireMul,
+      speedMul: p.speedMul,
+      dashMax: p.dashMax,
+      dashRechargeMul: p.dashRechargeMul,
+      grazeBonus: p.grazeBonus,
+      grazeMul: p.grazeMul,
+      killEnergyMul: p.killEnergyMul,
+      odDuration: p.odDuration,
+      odClear: p.odClear,
+      nearBonus: p.nearBonus,
+      ghost: p.ghost,
+      railPierce: p.railPierce,
+      orbChance: p.orbChance,
+      counts: { ...p.counts },
     };
   }
 
@@ -279,21 +549,39 @@ export class Game {
       mode: 'title',
       score: 0,
       best: this.best,
-      hp: 5,
-      maxHp: 5,
-      stage: 1,
-      level: 1,
-      stageProgress: 0,
-      bossHp: 0,
-      bossMax: 0,
+      hp: 6,
+      maxHp: 6,
+      energy: 0,
+      energyMax: 100,
+      overdrive: false,
+      overdriveT: 0,
+      dashCharges: 2,
+      dashMax: 2,
+      dashCd: 0,
+      sector: 1,
+      sectorTotal: TOTAL_SECTORS,
+      mission: 'escort',
+      missionName: MISSION.escort.name,
+      missionGoal: MISSION.escort.goal,
+      progress: 0,
+      boss: null,
+      weapon: 'cannon',
+      modules: [],
       banner: '',
       bannerSub: '',
+      bannerTone: 'normal',
+      kills: 0,
+      graze: 0,
+      time: 0,
+      elapsed: 0,
+      bonus: '',
+      combo: 0,
     };
   }
 
   private initStars() {
     const stars: Star[] = [];
-    for (let i = 0; i < 110; i++) {
+    for (let i = 0; i < 120; i++) {
       const z = Math.random();
       stars.push({ x: Math.random() * W, y: Math.random() * H, z, s: 0.5 + z * 1.7 });
     }
@@ -302,24 +590,83 @@ export class Game {
 
   // ---------------- lifecycle ----------------
 
-  start() {
-    this.resetRun();
+  start(weapon: WeaponId) {
+    this.audio.ensure();
+    this.player = this.makePlayer(weapon);
+    this.enemies = [];
+    this.bullets = [];
+    this.ebullets = [];
+    this.mines = [];
+    this.asteroids = [];
+    this.pickups = [];
+    this.particles = [];
+    this.pops = [];
+    this.arcs = [];
+    this.lasers = [];
+    this.ghosts = [];
+    this.zones = [];
+    this.boss = null;
+    this.convoy = null;
+    this.elite = null;
+    this.score = 0;
+    this.kills = 0;
+    this.graze = 0;
+    this.combo = 0;
+    this.comboT = 0;
+    this.elapsed = 0;
+    this.sector = 1;
+    this.sectorElapsed = 0;
+    this.sectorActive = true;
+    this.transitionT = 0;
+    this.stats = [];
+    this.statKills = 0;
+    this.statDealt = 0;
+    this.statTaken = 0;
+    this.runDealt = 0;
+    this.runTaken = 0;
+    this.bossSeconds = 0;
+    this.bestNew = false;
+    this.balance = null;
+    this.flow = [];
+    this.cards = [];
+    this.paths = [];
+    this.pal = { ...PALETTES[0] };
+    this.palTarget = 0;
+    this.shake = 0;
+    this.flash = 0;
+    this.redFlash = 0;
+    this.overdriveFlash = 0;
+    this.cancelDrag();
+    this.beginSector(1, 'escort');
     this.setMode('running');
-    this.banner = 'STAGE 1';
-    this.bannerSub = STAGE_SUB[1];
-    this.bannerT = 1.8;
-    this.audio.playTrack('stage1');
-  }
-
-  restart() {
-    this.audio.stopMusic();
-    this.start();
+    this.audio.playTrack('sector1');
+    this.showBanner('SECTOR 1', MISSION.escort.name, 'normal', 2.2);
   }
 
   toTitle() {
-    this.resetRun();
-    this.setMode('title');
     this.audio.stopMusic();
+    this.boss = null;
+    this.enemies = [];
+    this.bullets = [];
+    this.ebullets = [];
+    this.mines = [];
+    this.asteroids = [];
+    this.pickups = [];
+    this.convoy = null;
+    this.elite = null;
+    this.paths = [];
+    this.cards = [];
+    this.flow = [];
+    this.sectorActive = false;
+    this.pal = { ...PALETTES[0] };
+    this.palTarget = 0;
+    this.player = this.makePlayer('cannon');
+    this.setMode('title');
+    this.updateHud();
+  }
+
+  restart() {
+    this.start(this.player.weapon);
   }
 
   pause() {
@@ -341,8 +688,8 @@ export class Game {
   }
 
   private currentTrack(): TrackId {
-    if (this.boss) return 'boss';
-    return (`stage${this.stage}` as TrackId) || 'stage1';
+    if (this.boss) return this.boss.enraged ? 'boss2' : 'boss';
+    return this.sector >= 3 ? 'sector2' : 'sector1';
   }
 
   private setMode(m: Mode) {
@@ -351,83 +698,337 @@ export class Game {
     this.handlers.onMode(m);
   }
 
-  private resetRun() {
-    this.player = this.makePlayer();
-    this.enemies = [];
-    this.lasers = [];
-    this.missiles = [];
-    this.ebullets = [];
-    this.particles = [];
-    this.pops = [];
-    this.boss = null;
-    this.score = 0;
-    this.level = 1;
-    this.nextLevelAt = 100;
-    this.stage = 1;
-    this.stageElapsed = 0;
-    this.transition = 0;
-    this.spawnTimer = 0.9;
-    this.pendingUp = 0;
-    this.banner = '';
-    this.bannerSub = '';
-    this.bannerT = 0;
-    this.shake = 0;
-    this.flash = 0;
-    this.bestNew = false;
-    this.pal = { ...PALETTES[0] };
-    this.palTarget = 0;
-    this.cancelDrag();
-    this.enemyId = 1;
-    this.choices = [];
-    this.updateHud();
-  }
-
   destroy() {
     cancelAnimationFrame(this.raf);
     this.detach();
     this.audio.stopMusic();
   }
 
-  // ---------------- 검증용 훅 (#qa 해시에서만 연결) ----------------
+  // ---------------- sector flow ----------------
 
-  debugAddScore(n: number) {
-    if (this.mode !== 'running') return;
-    this.addScore(n);
-    this.updateHud();
-  }
-
-  debugSkipToBoss() {
-    if (this.mode !== 'running') return;
-    this.stage = 3;
-    this.stageElapsed = STAGE_SECONDS;
+  private beginSector(index: number, mission: MissionKind) {
+    this.sector = index;
+    this.mission = mission;
+    this.sectorElapsed = 0;
+    this.sectorDuration = MISSION_TIME[mission];
+    this.sectorActive = true;
+    this.transitionT = 0;
+    this.spawnTimer = mission === 'elite' ? 2.2 : 1.1;
     this.enemies = [];
     this.ebullets = [];
+    this.mines = [];
+    this.asteroids = [];
+    this.pickups = [];
+    this.bullets = [];
+    this.convoy = null;
+    this.elite = null;
+    this.boss = null;
+    this.sectorBonus = null;
+    this.bonusState = '';
+    this.statKills = 0;
+    this.statDealt = 0;
+    this.statTaken = 0;
+    this.palTarget = Math.min(PALETTES.length - 2, index - 1);
+
+    if (mission === 'escort') {
+      this.convoy = {
+        x: W / 2,
+        y: PLAY.top - 2,
+        hp: 170 + index * 30,
+        maxHp: 170 + index * 30,
+        t: 0,
+        flash: 0,
+        escaped: false,
+      };
+    }
+    if (mission === 'elite') {
+      this.spawnTimer = 1.4;
+    }
+  }
+
+  private endSector(success: boolean) {
+    if (!this.sectorActive) return;
+    this.sectorActive = false;
+    this.enemies = [];
+    this.ebullets = [];
+    this.mines = [];
+    this.asteroids = [];
+    this.clearEnemyBullets();
+    this.audio.stopMusic();
+
+    this.stats.push({
+      index: this.sector,
+      mission: this.mission,
+      seconds: Number(this.sectorElapsed.toFixed(1)),
+      kills: this.statKills,
+      dealt: Math.round(this.statDealt),
+      taken: Math.round(this.statTaken),
+      hpEnd: this.player.hp,
+      scoreEnd: this.score,
+      bonus: success,
+    });
+
+    this.flow = [];
+    let bonusText = '보너스 없음';
+    if (success && this.sectorBonus === 'module') {
+      const mid = rollModule(this.loadout());
+      if (mid) {
+        this.player.modules.push(mid);
+        this.hud.modules = [...this.player.modules];
+        bonusText = `모듈 획득 · ${MODULES[mid].name}`;
+        this.pops.push({
+          x: this.player.x,
+          y: this.player.y - 34,
+          vy: -34,
+          life: 1.6,
+          max: 1.6,
+          text: `모듈 · ${MODULES[mid].name}`,
+          color: MODULES[mid].color,
+          size: 13,
+        });
+      } else {
+        this.score += 180;
+        bonusText = '모듈 슬롯 가득 · 점수 +180';
+      }
+    }
+    if (success && this.sectorBonus === 'weapon') this.flow.push('bonus');
+    this.flow.push('upgrade');
+    if (this.sector < TOTAL_SECTORS) {
+      this.flow.push(this.sector % 2 === 1 ? 'path' : 'next');
+    } else {
+      this.flow.push('boss');
+    }
+
+    if (success) {
+      this.audio.missionClear();
+      if (this.sectorBonus === 'weapon') bonusText = '무기 선택권 획득';
+      else if (!this.sectorBonus) bonusText = this.bonusState || '구역 돌파 · 다음 구역으로';
+      this.showBanner(`SECTOR ${this.sector} CLEAR`, bonusText, 'good', 2.4);
+      this.score += 220;
+    } else {
+      this.audio.missionFail();
+      this.showBanner(`SECTOR ${this.sector}`, '보너스 실패 · 보상 없음', 'warn', 2.2);
+    }
+    this.advanceFlow(0.35);
+  }
+
+  private advanceFlow(delay = 0) {
+    this.transitionT = delay;
+    if (delay <= 0) this.openNextFlow();
+  }
+
+  private openNextFlow() {
+    const step = this.flow.shift();
+    if (!step) return;
+    if (step === 'bonus') {
+      const cards = weaponChoiceCards(this.loadout());
+      this.openCards(cards, {
+        kicker: '수송선 격파 보상',
+        title: '추가 무기 선택',
+        sub: '무기를 바꾸거나 지금 무기를 강화하세요',
+      });
+    } else if (step === 'upgrade') {
+      const cards = rollCards(this.loadout());
+      this.openCards(cards, {
+        kicker: `SECTOR ${this.sector} · ${this.mission === 'elite' ? '정예 구역' : MISSION[this.mission].name}`,
+        title: '강화 선택',
+        sub: '정확한 수치를 확인하고 1개를 고르세요 · 게임은 멈춰 있습니다',
+      });
+    } else if (step === 'path') {
+      this.cancelDrag();
+      this.paths = PATH_OPTIONS;
+      this.handlers.onPaths(PATH_OPTIONS);
+      this.setMode('path');
+      this.audio.levelUp();
+    } else if (step === 'next') {
+      const n = this.sector + 1;
+      const m = FIXED_MISSION[n] ?? 'survival';
+      this.beginSector(n, m);
+      this.setMode('running');
+      this.audio.playTrack(this.currentTrack());
+      this.showBanner(`SECTOR ${n}`, MISSION[m].name, n === 5 ? 'warn' : 'normal', 2.2);
+    } else if (step === 'boss') {
+      this.startBoss();
+    }
+  }
+
+  private openCards(cards: Card[], panel: Panel) {
+    this.cards = cards;
+    this.panel = panel;
+    this.cancelDrag();
+    this.handlers.onCards(cards, panel);
+    this.setMode('upgrade');
+    this.audio.levelUp();
+  }
+
+  choosePath(id: 'safe' | 'risky') {
+    if (this.mode !== 'path') return;
+    const opt = PATH_OPTIONS.find((p) => p.id === id) ?? PATH_OPTIONS[0];
+    if (opt.id === 'safe') {
+      this.heal(2);
+      this.bonusState = '정비 완료 · 체력 +2';
+    } else {
+      this.score += 150;
+      this.bonusState = '정예 구역 진입';
+    }
+    this.paths = [];
+    this.audio.upgradePick();
+    const nextSector = this.sector + 1;
+    this.beginSector(nextSector, opt.mission);
+    this.setMode('running');
+    this.audio.playTrack(this.currentTrack());
+    this.showBanner(`SECTOR ${nextSector}`, `${MISSION[opt.mission].name} · ${opt.title}`, opt.id === 'safe' ? 'normal' : 'warn', 2.2);
+  }
+
+  private startBoss() {
+    this.sector = 7;
+    this.mission = 'elite';
+    this.sectorActive = true;
+    this.sectorElapsed = 0;
+    this.sectorDuration = 999;
+    this.enemies = [];
+    this.ebullets = [];
+    this.mines = [];
+    this.asteroids = [];
+    this.pickups = [];
+    this.bullets = [];
+    this.convoy = null;
+    this.elite = null;
+    this.palTarget = PALETTES.length - 1;
+    this.bossStart = this.elapsed;
     this.spawnBoss();
-    this.updateHud();
+    this.setMode('running');
+    this.audio.playTrack('boss');
   }
 
-  debugKillBoss() {
-    if (!this.boss) return;
-    this.damageBoss(99999);
+  chooseCard(id: string) {
+    if (this.mode !== 'upgrade') return;
+    const card = this.cards.find((c) => c.id === id);
+    if (!card) return;
+    const p = this.player;
+    const inc = (k: string) => {
+      p.counts[k] = (p.counts[k] ?? 0) + 1;
+    };
+
+    if (card.kind === 'weapon' && card.value) {
+      if (card.value === 'reinforce') {
+        p.dmgMul += 0.3;
+      } else {
+        p.weapon = card.value as WeaponId;
+        p.fireTimer = 0.1;
+      }
+    } else {
+      switch (card.id) {
+        case 'power':
+          p.dmgMul += 0.25;
+          inc('power');
+          break;
+        case 'rate':
+          p.fireMul *= 0.88;
+          inc('rate');
+          break;
+        case 'glass':
+          p.dmgMul *= 1.6;
+          p.maxHp = Math.max(2, p.maxHp - 1);
+          p.hp = Math.min(p.hp, p.maxHp);
+          inc('glass');
+          break;
+        case 'hunter':
+          p.nearBonus += 0.55;
+          inc('hunter');
+          break;
+        case 'pierce':
+          p.railPierce += 2;
+          p.dmgMul *= 1.25;
+          inc('pierce');
+          break;
+        case 'hull':
+          p.maxHp += 2;
+          p.hp = Math.min(p.maxHp, p.hp + 2);
+          inc('hull');
+          break;
+        case 'repair':
+          this.heal(3);
+          inc('repair');
+          break;
+        case 'thruster':
+          p.speedMul += 0.16;
+          p.speed = 310 * p.speedMul;
+          p.dashRechargeMul *= 0.88;
+          inc('thruster');
+          break;
+        case 'dashPlus':
+          p.dashMax += 1;
+          p.dashCharges.push(0);
+          inc('dashPlus');
+          break;
+        case 'ghost':
+          p.ghost = true;
+          inc('ghost');
+          break;
+        case 'graze':
+          p.grazeBonus += 10;
+          p.grazeMul += 0.5;
+          inc('graze');
+          break;
+        case 'battery':
+          p.energy = p.energyMax;
+          p.odDuration += 1;
+          inc('battery');
+          break;
+        case 'surge':
+          p.odDuration += 1.5;
+          p.odClear += 90;
+          inc('surge');
+          break;
+        case 'salvageCore':
+          p.killEnergyMul += 0.5;
+          p.orbChance += 0.15;
+          inc('salvageCore');
+          break;
+        case 'tune':
+          p.dmgMul += 0.15;
+          inc('tune');
+          break;
+        case 'afterburner':
+          p.speedMul += 0.1;
+          p.speed = 310 * p.speedMul;
+          p.dashRechargeMul *= 0.94;
+          inc('afterburner');
+          break;
+        default:
+          if (card.id.startsWith('mod_')) {
+            const mid = card.id.slice(4) as ModuleId;
+            if (p.modules.length < 2 && !p.modules.includes(mid)) p.modules.push(mid);
+            inc(card.id);
+          }
+          break;
+      }
+    }
+
+    this.audio.upgradePick();
+    this.cards = [];
+    this.hud.modules = [...p.modules];
+    this.hud.weapon = p.weapon;
+    if (this.flow.length) this.openNextFlow();
+    else {
+      this.setMode('running');
+      this.audio.playTrack(this.currentTrack());
+    }
   }
 
-  debugHeal() {
-    this.player.hp = this.player.maxHp;
-  }
-
-  debugSetHp(n: number) {
-    this.player.hp = n;
-    this.updateHud();
-  }
-
-  debugHurt() {
-    if (this.mode === 'running') this.hurt(1);
-  }
-
-  debugGameOver() {
-    if (this.mode !== 'running') return;
-    this.player.hp = 0;
-    this.die();
+  private heal(n: number) {
+    this.player.hp = Math.min(this.player.maxHp, this.player.hp + n);
+    this.pops.push({
+      x: this.player.x,
+      y: this.player.y - 24,
+      vy: -40,
+      life: 1,
+      max: 1,
+      text: `+${n} HULL`,
+      color: '#7cf7c4',
+      size: 13,
+    });
   }
 
   // ---------------- input ----------------
@@ -470,8 +1071,10 @@ export class Game {
     e.preventDefault();
     this.audio.ensure();
     if (this.mode !== 'running') return;
+    if (this.dragId !== null && this.dragId !== e.pointerId) return;
     const p = this.toLocal(e.clientX, e.clientY);
     this.dragging = true;
+    this.dragId = e.pointerId;
     this.lastPx = p.x;
     this.lastPy = p.y;
     try {
@@ -483,6 +1086,7 @@ export class Game {
 
   private onMove = (e: PointerEvent) => {
     if (!this.dragging || this.mode !== 'running') return;
+    if (this.dragId !== null && e.pointerId !== this.dragId) return;
     e.preventDefault();
     const p = this.toLocal(e.clientX, e.clientY);
     const dx = p.x - this.lastPx;
@@ -490,30 +1094,53 @@ export class Game {
     this.lastPx = p.x;
     this.lastPy = p.y;
     const pl = this.player;
-    pl.x = clamp(pl.x + dx, PLAY_L + 14, PLAY_R - 14);
-    pl.y = clamp(pl.y + dy, PLAY_TOP + 20, PLAY_BOTTOM - 10);
+    pl.x = clamp(pl.x + dx, PLAY.l + 14, PLAY.r - 14);
+    pl.y = clamp(pl.y + dy, PLAY.top + 18, PLAY.bottom - 8);
+    if (Math.abs(dx) + Math.abs(dy) > 0.5) {
+      const len = Math.hypot(dx, dy) || 1;
+      pl.dirX = dx / len;
+      pl.dirY = dy / len;
+      pl.tilt = clamp(dx / 12, -1, 1);
+      pl.moving = true;
+    }
   };
 
-  private onUp = () => {
+  private onUp = (e: PointerEvent) => {
+    if (this.dragId !== null && e.pointerId !== this.dragId) return;
     this.dragging = false;
+    this.dragId = null;
   };
 
   private cancelDrag() {
     this.dragging = false;
+    this.dragId = null;
     this.keys.clear();
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
     const k = e.key.toLowerCase();
-    if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's', ' '].includes(k)) {
-      e.preventDefault();
-      this.keys.add(k);
+    if (k === 'escape' || k === 'p') {
+      this.togglePause();
+      return;
     }
-    if (k === 'escape' || k === 'p') this.togglePause();
+    if (this.mode !== 'running') return;
+    if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's', ' ', 'shift'].includes(k)) {
+      e.preventDefault();
+      this.keys.add(k.startsWith('shift') ? 'shift' : k);
+    }
+    if (k === 'shift' || k === ' ') {
+      e.preventDefault();
+      this.dash();
+    }
+    if (k === 'e' || k === 'enter') {
+      e.preventDefault();
+      this.overdrive();
+    }
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    this.keys.delete(e.key.toLowerCase());
+    const k = e.key.toLowerCase();
+    this.keys.delete(k.startsWith('shift') ? 'shift' : k);
   };
 
   resize = () => {
@@ -530,75 +1157,103 @@ export class Game {
     }
   };
 
-  // ---------------- upgrade ----------------
+  // ---------------- actions ----------------
 
-  chooseUpgrade(id: string) {
-    const up = UPGRADES.find((u) => u.id === id);
-    if (!up || this.mode !== 'upgrade') return;
+  dash() {
+    if (this.mode !== 'running') return;
     const p = this.player;
-    switch (id) {
-      case 'atk':
-        p.dmg += 1;
-        break;
-      case 'rate':
-        p.fireInterval = Math.max(0.07, p.fireInterval * 0.86);
-        break;
-      case 'hp':
-        p.maxHp += 1;
-        p.hp = Math.min(p.maxHp, p.hp + 2);
-        break;
-      case 'shield':
-        p.shields = Math.min(6, p.shields + 1);
-        break;
-      case 'missile':
-        p.missiles = Math.min(5, p.missiles + 1);
-        break;
-      case 'speed':
-        p.speed = Math.min(620, p.speed + 55);
-        break;
-      default:
-        break;
+    const idx = p.dashCharges.findIndex((v) => v <= 0);
+    if (idx < 0) return;
+    p.dashCharges[idx] = 2.4 * p.dashRechargeMul;
+    p.dashT = 0.15;
+    const len = Math.hypot(p.dirX, p.dirY) || 1;
+    p.dashVX = (p.dirX / len) * 1480;
+    p.dashVY = (p.dirY / len) * 1480;
+    p.invuln = Math.max(p.invuln, 0.34);
+    this.audio.dash();
+    this.shake = Math.max(this.shake, 3);
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.particles.push({
+        x: p.x,
+        y: p.y,
+        vx: Math.cos(a) * rand(30, 130) - p.dashVX * 0.06,
+        vy: Math.sin(a) * rand(30, 130) - p.dashVY * 0.06,
+        life: rand(0.18, 0.4),
+        max: 0.4,
+        size: rand(1.4, 3),
+        color: '#9fe8ff',
+        drag: 0.86,
+        glow: true,
+      });
     }
-    this.audio.upgradePick();
-    this.choices = [];
-    this.setMode('running');
-    if (this.pendingUp > 0) this.openUpgrade();
   }
 
-  private queueUpgrade() {
-    this.pendingUp += 1;
-    if (this.mode === 'running') this.openUpgrade();
-  }
-
-  private openUpgrade() {
-    if (this.pendingUp <= 0 || this.mode !== 'running') return;
-    this.pendingUp -= 1;
-    const pool = [...UPGRADES];
-    const picked: Upgrade[] = [];
-    for (let i = 0; i < 3 && pool.length; i++) {
-      const idx = Math.floor(Math.random() * pool.length);
-      picked.push(pool.splice(idx, 1)[0]);
+  overdrive() {
+    if (this.mode !== 'running') return;
+    const p = this.player;
+    if (p.energy < p.energyMax || p.overdriveT > 0) return;
+    p.energy = 0;
+    p.overdriveT = p.odDuration;
+    p.invuln = Math.max(p.invuln, 0.4);
+    this.overdriveFlash = 1;
+    this.shake = 12;
+    this.audio.overdrive();
+    this.showBanner('OVERDRIVE', WEAPONS[p.weapon].od.label, 'good', 1.5);
+    let cleared = 0;
+    for (let i = this.ebullets.length - 1; i >= 0; i--) {
+      const b = this.ebullets[i];
+      if (Math.hypot(b.x - p.x, b.y - p.y) <= p.odClear) {
+        this.burst(b.x, b.y, 4, '#9fe8ff', 110, 0.4);
+        this.ebullets.splice(i, 1);
+        cleared++;
+      }
     }
-    this.choices = picked;
-    this.cancelDrag();
-    this.setMode('upgrade');
-    this.audio.levelUp();
-    this.handlers.onUpgrade(picked);
+    this.mines = this.mines.filter((m) => {
+      if (Math.hypot(m.x - p.x, m.y - p.y) <= p.odClear) {
+        this.burst(m.x, m.y, 8, '#ffd166', 140, 0.5);
+        return false;
+      }
+      return true;
+    });
+    if (cleared > 3) this.pops.push({ x: p.x, y: p.y - 30, vy: -44, life: 1, max: 1, text: `${cleared} 탄 소거`, color: '#9fe8ff', size: 12 });
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2;
+      this.particles.push({
+        x: p.x + Math.cos(a) * 20,
+        y: p.y + Math.sin(a) * 20,
+        vx: Math.cos(a) * 320,
+        vy: Math.sin(a) * 320,
+        life: 0.5,
+        max: 0.5,
+        size: 2.6,
+        color: '#ffe9a8',
+        drag: 0.9,
+        glow: true,
+      });
+    }
   }
 
   // ---------------- loop ----------------
 
   private loop = (now: number) => {
-    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
+    const raw = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
     this.last = now;
+    const dt = raw * this.timeScale;
     if (this.mode === 'running') {
       this.update(dt);
-    } else if (this.mode === 'title' || this.mode === 'clear' || this.mode === 'gameover') {
-      this.time += dt;
-      this.updateStars(dt);
-      this.lerpPalette(dt);
-      this.updateBanner(dt);
-      this.updateParticles(dt);
+    } else {
+      this.time += raw * 0.5;
+      this.updateStars(raw * 0.35);
+      this.lerpPalette(raw);
+      this.updateBanner(raw);
+      this.shake = Math.max(0, this.shake - raw * 44);
+      this.updateParticles(raw * 0.6);
+      this.updatePops(raw * 0.6);
+      if (this.transitionT > 0) {
+        this.transitionT -= raw;
+        if (this.transitionT <= 0) this.openNextFlow();
+      }
     }
     this.render();
     this.raf = requestAnimationFrame(this.loop);
@@ -606,28 +1261,44 @@ export class Game {
 
   private update(dt: number) {
     this.time += dt;
+    this.elapsed += dt;
     this.updateStars(dt);
     this.lerpPalette(dt);
     this.updateBanner(dt);
-    this.shake = Math.max(0, this.shake - dt * 44);
-    this.flash = Math.max(0, this.flash - dt * 3.2);
+    if (this.transitionT > 0) {
+      this.transitionT -= dt;
+      if (this.transitionT <= 0 && this.flow.length) this.openNextFlow();
+    }
+    this.shake = Math.max(0, this.shake - dt * 46);
+    this.flash = Math.max(0, this.flash - dt * 3);
+    this.redFlash = Math.max(0, this.redFlash - dt * 2.4);
+    this.overdriveFlash = Math.max(0, this.overdriveFlash - dt * 1.6);
+    this.comboT = Math.max(0, this.comboT - dt);
+    if (this.comboT <= 0) this.combo = 0;
 
-    this.updateStage(dt);
+    if (this.sectorActive) this.updateSector(dt);
     this.updatePlayer(dt);
+    this.updateBullets(dt);
     this.updateEnemies(dt);
-    this.updateLasers(dt);
-    this.updateMissiles(dt);
     this.updateEBullets(dt);
+    this.updateMines(dt);
+    this.updateAsteroids(dt);
+    this.updatePickups(dt);
+    this.updateConvoy(dt);
+    this.updateElite(dt);
     this.updateBoss(dt);
+    this.updateArcs(dt);
+    this.updateLasers(dt);
+    this.updateGhosts(dt);
     this.updateParticles(dt);
     this.updatePops(dt);
-    this.collide();
+    this.collide(dt);
     this.updateHud();
   }
 
   private updateStars(dt: number) {
     for (const s of this.stars) {
-      s.y += (14 + s.z * 95) * dt;
+      s.y += (16 + s.z * 105) * dt;
       if (s.y > H + 4) {
         s.y = -6;
         s.x = Math.random() * W;
@@ -656,103 +1327,228 @@ export class Game {
     }
   }
 
-  private showBanner(main: string, sub: string, t: number) {
+  showBanner(main: string, sub: string, tone: 'normal' | 'warn' | 'good' = 'normal', t = 1.9) {
     this.banner = main;
     this.bannerSub = sub;
+    this.bannerTone = tone;
     this.bannerT = t;
   }
 
-  private updateStage(dt: number) {
+  // ---------------- sector ----------------
+
+  private updateSector(dt: number) {
     if (this.boss) return;
-    if (this.transition > 0) {
-      this.transition -= dt;
-      if (this.transition <= 0) {
-        this.stage += 1;
-        this.stageElapsed = 0;
-        this.palTarget = this.stage - 1;
-        this.spawnTimer = 1.1;
-        this.audio.playTrack(this.currentTrack());
-        this.showBanner(`STAGE ${this.stage}`, STAGE_SUB[this.stage] || '', 1.7);
+    this.sectorElapsed += dt;
+    const t = this.sectorElapsed;
+
+    switch (this.mission) {
+      case 'escort': {
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+          this.spawnFormation(t < 8 ? 'chase3' : pick(['chase3', 'snipePair', 'chase3', 'mineSweep']));
+          this.spawnTimer = rand(2.2, 3.2);
+        }
+        if (this.convoy && this.convoy.hp <= 0) {
+          this.sectorBonus = 'weapon';
+          this.bonusState = '수송선 격파!';
+          this.endSector(true);
+        } else if (this.convoy && this.convoy.escaped) {
+          this.sectorBonus = null;
+          this.bonusState = '수송선 도주';
+          this.endSector(true);
+        } else if (t >= this.sectorDuration) {
+          this.endSector(false);
+        }
+        break;
       }
-      return;
+      case 'elite': {
+        if (!this.elite && t > 1.6) this.spawnElite();
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+          this.spawnFormation(pick(['chase3', 'snipePair', 'mineSweep']));
+          this.spawnTimer = rand(3.4, 4.6);
+        }
+        if (this.elite && this.elite.hp <= 0) {
+          this.sectorBonus = 'module';
+          this.bonusState = '정예 격파!';
+          this.endSector(true);
+        } else if (this.elite && this.elite.escaped) {
+          this.sectorBonus = null;
+          this.bonusState = '정예 함선 도주';
+          this.endSector(true);
+        } else if (t >= this.sectorDuration) {
+          this.endSector(false);
+        }
+        break;
+      }
+      case 'survival': {
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+          this.spawnFormation(pick(['chase3', 'snipePair', 'shieldWall', 'supportWall', 'mineSweep', 'mixed']));
+          const ramp = 1 - Math.min(0.35, (t / this.sectorDuration) * 0.35);
+          this.spawnTimer = rand(2.3, 3.3) * ramp;
+        }
+        if (t >= this.sectorDuration) this.endSector(true);
+        break;
+      }
+      case 'debris': {
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0) {
+          this.spawnAsteroid(Math.random() < 0.42);
+          this.spawnTimer = rand(0.85, 1.5);
+        }
+        if (Math.floor(t) > 0 && Math.floor(t) % 10 === 0 && Math.floor(t - dt) !== Math.floor(t)) {
+          this.spawnFormation(pick(['chase3', 'chase3', 'snipePair']));
+        }
+        if (t >= this.sectorDuration) this.endSector(true);
+        break;
+      }
+      default:
+        break;
     }
-    this.stageElapsed += dt;
-    if (this.stage < 3 && this.stageElapsed >= STAGE_SECONDS) {
-      this.transition = 1.6;
-      this.palTarget = this.stage; // 다음 성계 팔레트로 미리 이동
-      this.showBanner(`STAGE ${this.stage + 1}`, STAGE_SUB[this.stage + 1] || '', 1.6);
-      this.audio.stopMusic();
-      this.clearEnemyBullets();
-      return;
+
+    // 수송선 이동
+    if (this.convoy) {
+      const c = this.convoy;
+      c.t += dt;
+      c.y += (13 + this.sector * 1.3) * dt;
+      c.x = W / 2 + Math.sin(c.t * 0.9) * 92;
+      if (c.y > PLAY.bottom + 30) {
+        c.escaped = true;
+        this.showBanner('수송선 도주', '보너스 상실 · 구역은 계속됩니다', 'warn', 1.8);
+      }
+      if (c.flash > 0) c.flash = Math.max(0, c.flash - dt * 4);
     }
-    if (this.stage >= 3 && this.stageElapsed >= STAGE_SECONDS) {
-      this.spawnBoss();
-      return;
+    if (this.elite) {
+      const el = this.elite;
+      el.t += dt;
+      if (el.flash > 0) el.flash = Math.max(0, el.flash - dt * 4);
     }
-    this.spawnTimer -= dt;
-    if (this.spawnTimer <= 0) {
-      this.spawnEnemy(this.pickKind());
-      const base = [0, 0.8, 0.68, 0.5][this.stage] ?? 0.9;
-      const ramp = 1 - Math.min(0.3, (this.stageElapsed / STAGE_SECONDS) * 0.3);
-      this.spawnTimer = base * ramp * rand(0.72, 1.2);
+    void t;
+  }
+
+  private spawnFormation(id: string) {
+    if (this.enemies.length >= 13) return;
+    const f = FORMATIONS[id] ?? FORMATIONS.chase3;
+    const cx = rand(PLAY.l + 60, PLAY.r - 60);
+    for (const m of f) {
+      this.spawnEnemy(m.kind, cx + m.dx, -30 - m.dy);
     }
   }
 
-  private clearEnemyBullets() {
-    for (const b of this.ebullets) {
-      this.burst(b.x, b.y, 3, '#ff7a8a', 50);
-    }
-    this.ebullets = [];
-  }
-
-  private pickKind(): EnemyKind {
-    const r = Math.random();
-    if (this.stage <= 1) return r < 0.72 ? 'grunt' : 'fast';
-    if (this.stage === 2) {
-      if (r < 0.34) return 'grunt';
-      if (r < 0.58) return 'fast';
-      if (r < 0.78) return 'tank';
-      return 'zigzag';
-    }
-    if (r < 0.24) return 'grunt';
-    if (r < 0.5) return 'fast';
-    if (r < 0.68) return 'tank';
-    if (r < 0.85) return 'zigzag';
-    return 'kamikaze';
-  }
-
-  private spawnEnemy(kind: EnemyKind) {
-    const s = this.stage;
-    const x = rand(PLAY_L + 28, PLAY_R - 28);
-    const spec: Record<EnemyKind, { hp: number; r: number; score: number; vy: number }> = {
-      grunt: { hp: 3 + s, r: 13, score: 10, vy: 92 + s * 10 },
-      fast: { hp: 2, r: 10, score: 15, vy: 200 + s * 14 },
-      tank: { hp: 13 + s * 5, r: 22, score: 30, vy: 46 + s * 4 },
-      zigzag: { hp: 5 + s, r: 13, score: 20, vy: 76 + s * 6 },
-      kamikaze: { hp: 4, r: 14, score: 25, vy: 90 },
-    };
-    const sp = spec[kind];
-    this.enemies.push({
+  spawnEnemy(kind: EnemyKind, x: number, y: number): Enemy {
+    const s = ENEMY_STATS[kind];
+    const scale = 1 + (Math.min(this.sector, 6) - 1) * 0.16;
+    const hp = Math.round(s.hp * scale);
+    const enemy: Enemy = {
       id: this.enemyId++,
       kind,
-      x,
-      y: -40,
-      baseX: x,
+      x: clamp(x, PLAY.l + 16, PLAY.r - 16),
+      y,
       vx: 0,
-      vy: sp.vy,
-      hp: sp.hp,
-      maxHp: sp.hp,
-      r: sp.r,
-      score: sp.score,
+      vy: 0,
+      hp,
+      maxHp: hp,
+      r: s.r,
+      score: s.score + this.sector * 2,
       t: 0,
       phase: Math.random() * Math.PI * 2,
       flash: 0,
-      shieldCd: 0,
+      anchorY: kind === 'sniper' ? rand(170, 260) : kind === 'support' ? rand(150, 210) : rand(190, 300),
+      aimState: 'none',
+      aimT: rand(0.8, 1.6),
+      aimAngle: Math.PI / 2,
+      fireCd: rand(1.2, 2.4),
+      mineCd: rand(0.8, 1.6),
+      buffT: 0,
+      burn: 0,
+      burnTick: 0,
+      shieldFacing: Math.PI / 2,
+      guardT: rand(2.2, 3.4),
+      guardDown: false,
+      elite: false,
+    };
+    this.enemies.push(enemy);
+    return enemy;
+  }
+
+  private spawnElite() {
+    const hp = 300 + this.sector * 46;
+    this.elite = {
+      x: W / 2,
+      y: -90,
+      hp,
+      maxHp: hp,
+      t: 0,
+      flash: 0,
+      shotT: 1.4,
+      pattern: 0,
+      phase: 0,
+      escaped: false,
+    };
+    this.showBanner('ELITE', '정예 함선 접근', 'warn', 1.8);
+    this.audio.bossWarn();
+  }
+
+  private spawnAsteroid(crate: boolean) {
+    const r = crate ? 14 : rand(16, 30);
+    this.asteroids.push({
+      x: rand(PLAY.l + r, PLAY.r - r),
+      y: -30,
+      vx: rand(-26, 26),
+      vy: crate ? rand(46, 60) : rand(38, 78),
+      r,
+      hp: crate ? 6 : 10 + r * 0.5,
+      maxHp: crate ? 6 : 10 + r * 0.5,
+      rot: Math.random() * Math.PI * 2,
+      rotV: rand(-0.8, 0.8),
+      kind: crate ? 'crate' : 'rock',
+      flash: 0,
     });
   }
 
+  private spawnBoss() {
+    this.boss = {
+      x: W / 2,
+      y: -150,
+      t: 0,
+      phase: 'enter',
+      phaseT: 0,
+      attack: 'fan',
+      attackT: 0,
+      shotT: 0,
+      aimAngle: Math.PI / 2,
+      aimT: 0,
+      lockT: 0,
+      flash: 0,
+      enraged: false,
+      left: { hp: 320, maxHp: 320, alive: true, flash: 0 },
+      right: { hp: 320, maxHp: 320, alive: true, flash: 0 },
+      core: { hp: 860, maxHp: 860, alive: true, flash: 0 },
+      deathT: 2.6,
+      exploded: 0,
+      volley: 0,
+      addT: 6,
+    };
+    this.palTarget = PALETTES.length - 1;
+    this.audio.bossWarn();
+    this.showBanner('WARNING', '거대 전함 · 3개 부위를 파괴하라', 'warn', 2.6);
+    this.clearEnemyBullets();
+    this.shake = 10;
+  }
+
+  // ---------------- player ----------------
+
   private updatePlayer(dt: number) {
     const p = this.player;
+    const od = p.overdriveT > 0;
+
+    // 대시 충전
+    for (let i = 0; i < p.dashCharges.length; i++) {
+      if (p.dashCharges[i] > 0) p.dashCharges[i] = Math.max(0, p.dashCharges[i] - dt);
+    }
+
+    // 키보드 이동
     let kx = 0;
     let ky = 0;
     if (this.keys.has('arrowleft') || this.keys.has('a')) kx -= 1;
@@ -761,113 +1557,437 @@ export class Game {
     if (this.keys.has('arrowdown') || this.keys.has('s')) ky += 1;
     if (kx || ky) {
       const len = Math.hypot(kx, ky) || 1;
-      p.x += (kx / len) * p.speed * dt;
-      p.y += (ky / len) * p.speed * dt;
+      const sp = p.speed * (od ? 1.08 : 1);
+      p.x += (kx / len) * sp * dt;
+      p.y += (ky / len) * sp * dt;
+      p.dirX = kx / len;
+      p.dirY = ky / len;
+      p.tilt = clamp(kx / len, -1, 1);
+      p.moving = true;
+    } else {
+      p.moving = false;
+      p.tilt *= 1 - Math.min(1, dt * 8);
     }
-    p.x = clamp(p.x, PLAY_L + 14, PLAY_R - 14);
-    p.y = clamp(p.y, PLAY_TOP + 20, PLAY_BOTTOM - 10);
 
+    // 대시 이동
+    if (p.dashT > 0) {
+      p.dashT = Math.max(0, p.dashT - dt);
+      p.x += p.dashVX * dt;
+      p.y += p.dashVY * dt;
+      p.moving = true;
+      if (Math.random() < 0.9) {
+        this.ghosts.push({ x: p.x, y: p.y, life: 0.4, max: 0.4 });
+      }
+      if (p.ghost) {
+        this.zones.push({ x: p.x, y: p.y, life: 1.4, max: 1.4, tick: 0 });
+      }
+    }
+
+    p.x = clamp(p.x, PLAY.l + 14, PLAY.r - 14);
+    p.y = clamp(p.y, PLAY.top + 16, PLAY.bottom - 8);
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
-    p.shieldAngle += dt * 2.3;
+    if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 4);
+    if (p.overdriveT > 0) {
+      p.overdriveT = Math.max(0, p.overdriveT - dt);
+      if (Math.random() < 0.7) {
+        const a = Math.random() * Math.PI * 2;
+        this.particles.push({
+          x: p.x + Math.cos(a) * 22,
+          y: p.y + Math.sin(a) * 22,
+          vx: Math.cos(a) * 40,
+          vy: Math.sin(a) * 40 - 30,
+          life: 0.4,
+          max: 0.4,
+          size: rand(1.4, 3),
+          color: '#ffe9a8',
+          drag: 0.9,
+          glow: true,
+        });
+      }
+    }
 
+    // 발사
     p.fireTimer -= dt;
     if (p.fireTimer <= 0) {
-      this.fireLaser();
-      p.fireTimer = Math.max(0.06, p.fireTimer + p.fireInterval);
-    }
-
-    p.missileTimer -= dt;
-    if (p.missileTimer <= 0) {
-      this.fireMissiles();
-      p.missileTimer = 1.15;
+      this.fireWeapon();
+      const w = WEAPONS[p.weapon];
+      const interval = (od ? w.od.interval : w.interval) * p.fireMul;
+      p.fireTimer = Math.max(0.025, p.fireTimer + interval);
     }
 
     // 엔진 잔불
-    if (Math.random() < 0.55) {
+    if (Math.random() < 0.5) {
       this.particles.push({
         x: p.x + rand(-3, 3),
-        y: p.y + 18,
-        vx: rand(-16, 16),
-        vy: rand(60, 120),
-        life: 0.28,
-        max: 0.28,
-        size: rand(1.5, 3),
-        color: Math.random() < 0.5 ? '#20e3ff' : '#7c5cff',
+        y: p.y + 15,
+        vx: rand(-14, 14),
+        vy: rand(70, 130),
+        life: 0.24,
+        max: 0.24,
+        size: rand(1.4, 2.8),
+        color: od ? '#ffe9a8' : '#20e3ff',
         drag: 0.9,
+        glow: true,
       });
     }
   }
 
-  private fireLaser() {
+  private fireWeapon() {
     const p = this.player;
-    this.lasers.push({ x: p.x, y: p.y - 20, vy: -760, r: 4, dmg: p.dmg });
-    this.audio.shoot();
+    const w = WEAPONS[p.weapon];
+    const od = p.overdriveT > 0;
+    const mul = p.dmgMul * (od ? w.od.dmgMul : 1);
+    const dmg = w.dmg * mul;
+    const color = od ? '#ffe9a8' : w.color;
+
+    if (p.weapon === 'cannon') {
+      const offsets = od ? [-7, 7] : [0];
+      for (const ox of offsets) {
+        this.bullets.push({
+          x: p.x + ox,
+          y: p.y - 18,
+          vx: 0,
+          vy: -w.speed,
+          r: w.radius,
+          dmg,
+          life: w.life,
+          pierce: 0,
+          kind: 'cannon',
+          color,
+          hit: new Set(),
+          chain: true,
+          split: true,
+          trail: 0,
+        });
+      }
+      this.audio.fire(od ? 'od' : 'cannon');
+    } else if (p.weapon === 'shotgun') {
+      const n = od ? w.od.pellets ?? 12 : w.pellets;
+      const spread = od ? Math.PI * 2 : w.spread;
+      const base = od ? Math.random() * Math.PI * 2 : -Math.PI / 2;
+      for (let i = 0; i < n; i++) {
+        const ang = od ? base + (i / n) * Math.PI * 2 : base + (i - (n - 1) / 2) * (spread / (n - 1));
+        const sp = w.speed * rand(0.92, 1.08);
+        this.bullets.push({
+          x: p.x,
+          y: p.y - 12,
+          vx: Math.cos(ang) * sp,
+          vy: Math.sin(ang) * sp,
+          r: w.radius,
+          dmg,
+          life: od ? 0.5 : w.life,
+          pierce: 0,
+          kind: 'shotgun',
+          color,
+          hit: new Set(),
+          chain: true,
+          split: true,
+          trail: 0,
+        });
+      }
+      this.audio.fire('shotgun');
+    } else {
+      const radius = od ? w.od.radius ?? 27 : w.radius;
+      this.bullets.push({
+        x: p.x,
+        y: p.y - 20,
+        vx: 0,
+        vy: -w.speed,
+        r: radius,
+        dmg,
+        life: w.life,
+        pierce: od ? 99 : w.pierce + p.railPierce,
+        kind: 'rail',
+        color,
+        hit: new Set(),
+        chain: true,
+        split: true,
+        trail: 0,
+      });
+      this.audio.fire(od ? 'od' : 'rail');
+      this.shake = Math.max(this.shake, od ? 6 : 2.2);
+    }
   }
 
-  private fireMissiles() {
-    const p = this.player;
-    const n = p.missiles;
-    for (let i = 0; i < n; i++) {
-      const off = (i - (n - 1) / 2) * 16;
-      const ang = -Math.PI / 2 + off * 0.012;
-      this.missiles.push({
-        x: p.x + off * 0.6,
-        y: p.y + 2,
-        vx: Math.cos(ang) * 220,
-        vy: Math.sin(ang) * 220,
-        r: 4,
-        dmg: 2,
-        life: 2.8,
-      });
+  // ---------------- bullets ----------------
+
+  private updateBullets(dt: number) {
+    for (const b of this.bullets) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.life -= dt;
+      b.trail += dt;
     }
-    if (n > 0) this.audio.missile();
+    this.bullets = this.bullets.filter(
+      (b) => b.life > 0 && b.y > -40 && b.y < H + 40 && b.x > -40 && b.x < W + 40,
+    );
   }
+
+  private updateEBullets(dt: number) {
+    const p = this.player;
+    const grazeR = p.r + 26 + p.grazeBonus;
+    for (const b of this.ebullets) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (!b.grazed) {
+        const vlen = Math.hypot(b.vx, b.vy) || 1;
+        const cross = ((p.x - b.x) * b.vy - (p.y - b.y) * b.vx) / vlen;
+        const along = ((p.x - b.x) * b.vx + (p.y - b.y) * b.vy) / vlen;
+        if (along > 0 && Math.abs(cross) < grazeR && Math.abs(cross) > p.r - 1) {
+          b.grazed = true;
+          this.graze += 1;
+          this.addEnergy(2.6 * p.grazeMul);
+          this.audio.graze();
+          for (let i = 0; i < 3; i++) {
+            this.particles.push({
+              x: p.x + rand(-8, 8),
+              y: p.y + rand(-8, 8),
+              vx: rand(-40, 40),
+              vy: rand(-40, 40),
+              life: 0.3,
+              max: 0.3,
+              size: 1.8,
+              color: '#c9f6ff',
+              drag: 0.9,
+              glow: true,
+            });
+          }
+        }
+      }
+    }
+    this.ebullets = this.ebullets.filter(
+      (b) => b.y > -40 && b.y < H + 50 && b.x > -40 && b.x < W + 40,
+    );
+  }
+
+  private updateMines(dt: number) {
+    for (const m of this.mines) {
+      m.timer -= dt;
+      m.y += 10 * dt;
+      if (m.flash > 0) m.flash = Math.max(0, m.flash - dt * 4);
+      if (m.timer <= 0) {
+        this.explodeMine(m);
+        m.hp = -1;
+      } else if (m.timer < 1.1 && Math.floor(m.timer * 4) !== Math.floor((m.timer + dt) * 4)) {
+        this.audio.mineBeep();
+      }
+    }
+    this.mines = this.mines.filter((m) => m.hp > 0);
+  }
+
+  private explodeMine(m: Mine) {
+    this.explodeAt(m.x, m.y, 34, '#ff9f43');
+    this.audio.mineBlast();
+    this.shake = Math.max(this.shake, 7);
+    const p = this.player;
+    if (Math.hypot(p.x - m.x, p.y - m.y) < 64 + p.r) this.hurt(2);
+    for (const e of this.enemies) {
+      if (Math.hypot(e.x - m.x, e.y - m.y) < 64) this.damageEnemy(e, 8);
+    }
+  }
+
+  private updateAsteroids(dt: number) {
+    for (const a of this.asteroids) {
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+      a.rot += a.rotV * dt;
+      if (a.flash > 0) a.flash = Math.max(0, a.flash - dt * 4);
+      if (a.x < PLAY.l + a.r) {
+        a.x = PLAY.l + a.r;
+        a.vx = Math.abs(a.vx);
+      }
+      if (a.x > PLAY.r - a.r) {
+        a.x = PLAY.r - a.r;
+        a.vx = -Math.abs(a.vx);
+      }
+    }
+    this.asteroids = this.asteroids.filter((a) => a.hp > 0 && a.y < H + 60);
+  }
+
+  private updatePickups(dt: number) {
+    const p = this.player;
+    for (const u of this.pickups) {
+      u.t += dt;
+      u.life -= dt;
+      u.y += u.vy * dt;
+      u.x += Math.sin(u.t * 3) * 18 * dt;
+      const d = Math.hypot(p.x - u.x, p.y - u.y);
+      if (d < p.r + 26) {
+        if (u.kind === 'hp') this.heal(1);
+        else this.addEnergy(24);
+        u.life = 0;
+        this.audio.ui();
+      }
+    }
+    this.pickups = this.pickups.filter((u) => u.life > 0 && u.y < H + 40);
+  }
+
+  private updateConvoy(dt: number) {
+    const c = this.convoy;
+    if (!c) return;
+    if (c.flash > 0) c.flash = Math.max(0, c.flash - dt * 4);
+  }
+
+  private updateElite(dt: number) {
+    const el = this.elite;
+    if (!el) return;
+    el.t += dt;
+    if (el.phase === 0) {
+      el.y += 90 * dt;
+      if (el.y >= 230) el.phase = 1;
+      return;
+    }
+    el.x = W / 2 + Math.sin(el.t * 0.7) * 96;
+    el.y = 230 + Math.sin(el.t * 1.6) * 26;
+    el.shotT -= dt;
+    if (el.shotT <= 0) {
+      const p = this.player;
+      if (el.pattern % 2 === 0) {
+        const n = 11;
+        const base = Math.atan2(p.y - el.y, p.x - el.x);
+        for (let i = 0; i < n; i++) {
+          const ang = base + (i - (n - 1) / 2) * 0.14;
+          this.pushEBullet(el.x, el.y + 20, Math.cos(ang) * 190, Math.sin(ang) * 190, 5, 1, '#ff5c8a');
+        }
+        el.shotT = 2.1;
+      } else {
+        const ang = Math.atan2(p.y - el.y, p.x - el.x);
+        for (let i = 0; i < 3; i++) {
+          this.pushEBullet(el.x, el.y + 16, Math.cos(ang + (i - 1) * 0.07) * 300, Math.sin(ang + (i - 1) * 0.07) * 300, 5, 1, '#ffd166');
+        }
+        el.shotT = 1.4;
+      }
+      el.pattern++;
+    }
+    if (el.escaped) return;
+  }
+
+  // ---------------- enemies ----------------
 
   private updateEnemies(dt: number) {
     const p = this.player;
+    // 지원선 버프 계산
+    for (const e of this.enemies) e.buffT = 0;
+    for (const s of this.enemies) {
+      if (s.kind !== 'support' || s.hp <= 0) continue;
+      for (const e of this.enemies) {
+        if (e === s || e.hp <= 0) continue;
+        if (Math.hypot(e.x - s.x, e.y - s.y) < 195) {
+          e.buffT = 0.12;
+          e.hp = Math.min(e.maxHp, e.hp + 2.2 * dt);
+        }
+      }
+    }
+
     for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
       e.t += dt;
       if (e.flash > 0) e.flash = Math.max(0, e.flash - dt * 5);
-      if (e.shieldCd > 0) e.shieldCd = Math.max(0, e.shieldCd - dt);
+      if (e.burn > 0) {
+        e.burn -= dt;
+        e.burnTick -= dt;
+        if (e.burnTick <= 0) {
+          e.burnTick = 0.25;
+          this.damageEnemy(e, 0.35, true);
+          this.burst(e.x + rand(-6, 6), e.y + rand(-6, 6), 1, '#ff9f43', 40, 0.35);
+        }
+        if (e.hp <= 0) continue;
+      }
 
       switch (e.kind) {
-        case 'grunt':
-          e.y += e.vy * dt;
-          e.x = e.baseX + Math.sin(e.t * 1.4 + e.phase) * 18;
-          break;
-        case 'fast':
-          e.y += e.vy * dt;
-          break;
-        case 'tank':
-          e.y += e.vy * dt;
-          e.x = e.baseX + Math.sin(e.t * 0.8 + e.phase) * 10;
-          break;
-        case 'zigzag':
-          e.y += e.vy * dt;
-          e.x = e.baseX + Math.sin(e.t * 2.7 + e.phase) * 72;
-          break;
-        case 'kamikaze': {
-          if (e.t < 0.7) {
-            e.y += e.vy * dt;
+        case 'chaser': {
+          if (e.t < 0.55) {
+            e.y += 95 * dt;
           } else {
             const ang = Math.atan2(p.y - e.y, p.x - e.x);
-            const sp = 255;
-            e.vx += (Math.cos(ang) * sp - e.vx) * Math.min(1, dt * 3.2);
-            e.vy += (Math.sin(ang) * sp - e.vy) * Math.min(1, dt * 3.2);
+            const sp = 132 + this.sector * 6;
+            e.vx += (Math.cos(ang) * sp - e.vx) * Math.min(1, dt * 2.6);
+            e.vy += (Math.sin(ang) * sp - e.vy) * Math.min(1, dt * 2.6);
             e.x += e.vx * dt;
             e.y += e.vy * dt;
-            if (Math.random() < 0.5) {
-              this.particles.push({
-                x: e.x,
-                y: e.y,
-                vx: rand(-20, 20),
-                vy: rand(-20, 20),
-                life: 0.25,
-                max: 0.25,
-                size: 2,
-                color: '#ff9f43',
-                drag: 0.9,
-              });
+          }
+          break;
+        }
+        case 'sniper': {
+          if (e.y < e.anchorY) {
+            e.y += 78 * dt;
+          } else {
+            e.x += Math.cos(e.t * 0.8 + e.phase) * 24 * dt;
+            if (e.aimState === 'none') {
+              e.aimT -= dt;
+              if (e.aimT <= 0) {
+                e.aimState = 'aim';
+                e.aimT = 1.05;
+              }
+            } else if (e.aimState === 'aim') {
+              e.aimT -= dt;
+              e.aimAngle = Math.atan2(p.y - e.y, p.x - e.x);
+              if (e.aimT <= 0) {
+                e.aimState = 'lock';
+                e.aimT = 0.34;
+                this.audio.laserCharge();
+              }
+            } else {
+              e.aimT -= dt;
+              if (e.aimT <= 0) {
+                this.pushEBullet(
+                  e.x,
+                  e.y,
+                  Math.cos(e.aimAngle) * 470,
+                  Math.sin(e.aimAngle) * 470,
+                  5,
+                  1,
+                  '#ffd166',
+                  'sniper',
+                );
+                this.audio.fire('rail');
+                e.aimState = 'none';
+                e.aimT = rand(1.7, 2.6);
+              }
+            }
+          }
+          break;
+        }
+        case 'shield': {
+          if (e.y < e.anchorY) e.y += 52 * dt;
+          else e.x += (p.x - e.x) * 0.32 * dt;
+          const want = Math.atan2(p.y - e.y, p.x - e.x);
+          let diff = want - e.shieldFacing;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          e.shieldFacing += clamp(diff, -1.5 * dt, 1.5 * dt);
+          e.guardT -= dt;
+          if (e.guardDown) {
+            if (e.guardT <= 0) {
+              e.guardDown = false;
+              e.guardT = rand(2.8, 3.6);
+            }
+          } else if (e.guardT <= 0) {
+            e.guardDown = true;
+            e.guardT = 1.15;
+            const base = Math.atan2(p.y - e.y, p.x - e.x);
+            for (let i = -1; i <= 1; i++) {
+              const ang = base + i * 0.2;
+              this.pushEBullet(e.x, e.y + 8, Math.cos(ang) * 205, Math.sin(ang) * 205, 4.5, 1, '#7cd4ff');
+            }
+            this.audio.fire('cannon');
+          }
+          break;
+        }
+        case 'support': {
+          if (e.y < e.anchorY) e.y += 48 * dt;
+          else e.x += Math.cos(e.t * 0.7 + e.phase) * 30 * dt;
+          break;
+        }
+        case 'miner': {
+          if (e.y < e.anchorY) {
+            e.y += 62 * dt;
+          } else {
+            e.x += Math.sin(e.t * 0.9 + e.phase) * 70 * dt;
+            e.mineCd -= dt;
+            if (e.mineCd <= 0 && this.mines.length < 7) {
+              this.mines.push({ x: e.x, y: e.y + 14, r: 11, hp: 3, timer: 2.8, max: 2.8, flash: 0 });
+              e.mineCd = rand(1.7, 2.4);
             }
           }
           break;
@@ -875,79 +1995,205 @@ export class Game {
         default:
           break;
       }
-      e.x = clamp(e.x, 8, W - 8);
+      e.x = clamp(e.x, 10, W - 10);
+      e.y = Math.min(e.y, PLAY.bottom + 40);
     }
-    this.enemies = this.enemies.filter((e) => e.hp > 0 && e.y < H + 70 && e.x > -100 && e.x < W + 100);
+    this.enemies = this.enemies.filter((e) => e.hp > 0 && e.y < H + 70);
+  }
+
+  // ---------------- boss ----------------
+
+  private updateBoss(dt: number) {
+    const b = this.boss;
+    if (!b) return;
+    b.t += dt;
+    if (b.flash > 0) b.flash = Math.max(0, b.flash - dt * 5);
+    b.left.flash = Math.max(0, b.left.flash - dt * 5);
+    b.right.flash = Math.max(0, b.right.flash - dt * 5);
+    b.core.flash = Math.max(0, b.core.flash - dt * 5);
+
+    if (b.phase === 'enter') {
+      b.y += 105 * dt;
+      if (b.y >= 300) {
+        b.y = 300;
+        b.phase = 'telegraph';
+        b.phaseT = 1.2;
+        b.attack = 'fan';
+        b.t = 0;
+      }
+      return;
+    }
+
+    if (b.phase === 'dying') {
+      b.deathT -= dt;
+      b.x += Math.sin(b.t * 3) * 18 * dt;
+      if (b.t > b.exploded * 0.17 && b.exploded < 15) {
+        b.exploded++;
+        this.explodeAt(b.x + rand(-70, 70), b.y + rand(-40, 40), rand(16, 34), Math.random() < 0.5 ? '#ffd166' : '#ff5c8a');
+        this.audio.explode(true);
+        this.shake = Math.min(22, this.shake + 3);
+      }
+      if (b.deathT <= 0) this.finishClear();
+      return;
+    }
+
+    b.x = W / 2 + Math.sin(b.t * 0.55) * 86;
+    b.y = 300 + Math.sin(b.t * 0.8) * 7;
+
+    if (!b.enraged && b.core.hp < b.core.maxHp * 0.45) {
+      b.enraged = true;
+      this.audio.playTrack('boss2');
+      this.showBanner('ENRAGE', '전함이 폭주합니다', 'warn', 1.8);
+      this.shake = 14;
+    }
+
+    b.addT -= dt;
+    if (b.addT <= 0 && this.enemies.length < 6) {
+      this.spawnFormation('chase3');
+      b.addT = b.enraged ? 7 : 9.5;
+    }
+
+    if (b.phase === 'telegraph') {
+      b.phaseT -= dt;
+      if (b.attack === 'laser' && b.right.alive) {
+        const p = this.player;
+        const rt = this.partPos('right');
+        if (b.phaseT > 0.42) {
+          b.aimAngle = Math.atan2(p.y - rt.y, p.x - rt.x);
+        }
+        b.aimT = b.phaseT;
+      }
+      if (b.phaseT <= 0) {
+        b.phase = 'attack';
+        b.attackT = b.attack === 'spiral' ? 2.2 : 1.7;
+        b.shotT = 0;
+        b.volley = 0;
+        if (b.attack === 'laser' && b.right.alive) {
+          this.lasers.push({
+            x: this.partPos('right').x,
+            y: this.partPos('right').y,
+            angle: b.aimAngle,
+            len: 980,
+            width: b.enraged ? 30 : 24,
+            life: 0.62,
+            max: 0.62,
+            tick: 0,
+          });
+          this.audio.laserFire();
+          this.shake = 12;
+        }
+      }
+      return;
+    }
+
+    if (b.phase === 'attack') {
+      b.attackT -= dt;
+      b.shotT -= dt;
+      if (b.attack === 'fan' && b.left.alive && b.shotT <= 0) {
+        const lp = this.partPos('left');
+        const n = b.enraged ? 11 : 8;
+        const base = Math.PI / 2;
+        for (let i = 0; i < n; i++) {
+          const ang = base + (i - (n - 1) / 2) * 0.2;
+          this.pushEBullet(lp.x, lp.y + 16, Math.cos(ang) * (b.enraged ? 205 : 175), Math.sin(ang) * (b.enraged ? 205 : 175), 6, 1, '#ff4d6d');
+        }
+        b.shotT = b.enraged ? 0.55 : 0.7;
+        this.audio.fire('shotgun');
+      } else if (b.attack === 'burst' && b.shotT <= 0) {
+        const n = b.enraged ? 20 : 14;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * Math.PI * 2 + b.t;
+          this.pushEBullet(b.x, b.y + 6, Math.cos(ang) * 160, Math.sin(ang) * 160, 5.5, 1, '#ff9f43');
+        }
+        b.shotT = 0.72;
+        this.audio.fire('od');
+      } else if (b.attack === 'spiral' && b.shotT <= 0) {
+        const arms = b.enraged ? 4 : 3;
+        for (let i = 0; i < arms; i++) {
+          const ang = b.t * 3.1 + (i / arms) * Math.PI * 2;
+          this.pushEBullet(b.x, b.y, Math.cos(ang) * 190, Math.sin(ang) * 190, 5, 1, '#ff5c8a');
+        }
+        b.shotT = 0.09;
+      }
+      if (b.attackT <= 0) {
+        b.phase = 'recover';
+        b.phaseT = 1.25;
+      }
+      return;
+    }
+
+    if (b.phase === 'recover') {
+      b.phaseT -= dt;
+      if (b.phaseT <= 0) {
+        this.pickBossAttack();
+        b.phase = 'telegraph';
+        b.phaseT = b.enraged ? 0.7 : 0.95;
+      }
+    }
+  }
+
+  private partPos(key: 'left' | 'right' | 'core') {
+    const b = this.boss!;
+    if (key === 'left') return { x: b.x - 68, y: b.y + 10 };
+    if (key === 'right') return { x: b.x + 68, y: b.y + 10 };
+    return { x: b.x, y: b.y - 6 };
+  }
+
+  private pickBossAttack() {
+    const b = this.boss!;
+    const pool: ('fan' | 'laser' | 'burst' | 'spiral')[] = [];
+    if (b.left.alive) pool.push('fan', 'fan');
+    if (b.right.alive) pool.push('laser', 'laser');
+    if (!b.left.alive && !b.right.alive) pool.push('burst', 'spiral', 'burst');
+    if (b.enraged) pool.push('burst');
+    b.attack = pick(pool);
+  }
+
+  // ---------------- effects updates ----------------
+
+  private updateArcs(dt: number) {
+    for (const a of this.arcs) a.life -= dt;
+    this.arcs = this.arcs.filter((a) => a.life > 0);
   }
 
   private updateLasers(dt: number) {
-    for (const b of this.lasers) b.y += b.vy * dt;
-    this.lasers = this.lasers.filter((b) => b.y > -30);
-  }
-
-  private nearestTarget(x: number, y: number): { x: number; y: number; enemy?: Enemy } | null {
-    let best: Enemy | null = null;
-    let bd = Infinity;
-    for (const e of this.enemies) {
-      const d = (e.x - x) ** 2 + (e.y - y) ** 2;
-      if (d < bd) {
-        bd = d;
-        best = e;
+    const p = this.player;
+    for (const l of this.lasers) {
+      l.life -= dt;
+      l.tick -= dt;
+      if (l.life > 0 && l.tick <= 0) {
+        const dx = Math.cos(l.angle);
+        const dy = Math.sin(l.angle);
+        const relX = p.x - l.x;
+        const relY = p.y - l.y;
+        const proj = relX * dx + relY * dy;
+        if (proj > 0 && proj < l.len) {
+          const perp = Math.abs(relX * dy - relY * dx);
+          if (perp < l.width / 2 + p.r) {
+            this.hurt(1);
+            l.tick = 0.35;
+          }
+        }
       }
     }
-    if (this.boss && this.boss.phase !== 'dying') {
-      const d = (this.boss.x - x) ** 2 + (this.boss.y - y) ** 2;
-      if (!best || d < bd) return { x: this.boss.x, y: this.boss.y };
-    }
-    if (best) return { x: best.x, y: best.y, enemy: best };
-    return null;
+    this.lasers = this.lasers.filter((l) => l.life > 0);
   }
 
-  private updateMissiles(dt: number) {
-    for (const m of this.missiles) {
-      m.life -= dt;
-      const target = this.nearestTarget(m.x, m.y);
-      if (target) {
-        const want = Math.atan2(target.y - m.y, target.x - m.x);
-        const cur = Math.atan2(m.vy, m.vx);
-        let diff = want - cur;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        const turn = clamp(diff, -5.2 * dt, 5.2 * dt);
-        const ang = cur + turn;
-        const sp = 330;
-        m.vx = Math.cos(ang) * sp;
-        m.vy = Math.sin(ang) * sp;
-      }
-      m.x += m.vx * dt;
-      m.y += m.vy * dt;
-      if (Math.random() < 0.8) {
-        this.particles.push({
-          x: m.x,
-          y: m.y,
-          vx: rand(-14, 14),
-          vy: rand(-14, 14),
-          life: 0.3,
-          max: 0.3,
-          size: rand(1.5, 2.6),
-          color: '#ffb347',
-          drag: 0.88,
-        });
+  private updateGhosts(dt: number) {
+    for (const g of this.ghosts) g.life -= dt;
+    this.ghosts = this.ghosts.filter((g) => g.life > 0);
+    for (const z of this.zones) {
+      z.life -= dt;
+      z.tick -= dt;
+      if (z.tick <= 0) {
+        z.tick = 0.2;
+        for (const e of this.enemies) {
+          if (Math.hypot(e.x - z.x, e.y - z.y) < e.r + 22) this.damageEnemy(e, 2.4);
+        }
+        if (this.boss) this.damageBossAt(z.x, z.y, 18, 2.4);
       }
     }
-    this.missiles = this.missiles.filter(
-      (m) => m.life > 0 && m.x > -40 && m.x < W + 40 && m.y > -40 && m.y < H + 40,
-    );
-  }
-
-  private updateEBullets(dt: number) {
-    for (const b of this.ebullets) {
-      b.x += b.vx * dt;
-      b.y += b.vy * dt;
-    }
-    this.ebullets = this.ebullets.filter(
-      (b) => b.y > -30 && b.y < H + 40 && b.x > -40 && b.x < W + 40,
-    );
+    this.zones = this.zones.filter((z) => z.life > 0);
   }
 
   private updateParticles(dt: number) {
@@ -959,7 +2205,7 @@ export class Game {
       p.vy *= 1 - p.drag * dt * 3;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
-    if (this.particles.length > 320) this.particles.splice(0, this.particles.length - 320);
+    if (this.particles.length > 420) this.particles.splice(0, this.particles.length - 420);
   }
 
   private updatePops(dt: number) {
@@ -973,93 +2219,110 @@ export class Game {
 
   // ---------------- collisions ----------------
 
-  private collide() {
+  private collide(dt: number) {
+    void dt;
     const p = this.player;
 
-    // 레이저
-    for (const b of this.lasers) {
-      let hit = false;
+    // 플레이어 탄 → 적 / 보스 / 장애물
+    for (const b of this.bullets) {
+      if (b.life <= 0) continue;
+      let consumed = false;
+
       for (const e of this.enemies) {
         if (e.hp <= 0) continue;
+        if (b.hit.has(e.id)) continue;
         if ((e.x - b.x) ** 2 + (e.y - b.y) ** 2 < (e.r + b.r) ** 2) {
-          this.damageEnemy(e, b.dmg);
-          hit = true;
-          break;
-        }
-      }
-      if (!hit && this.boss && this.boss.phase !== 'dying') {
-        if (this.hitBoss(b.x, b.y, b.r)) {
-          this.damageBoss(b.dmg);
-          hit = true;
-        }
-      }
-      if (hit) b.y = -100;
-    }
-    this.lasers = this.lasers.filter((b) => b.y > -40);
-
-    // 유도탄
-    for (const m of this.missiles) {
-      let hit = false;
-      for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
-        if ((e.x - m.x) ** 2 + (e.y - m.y) ** 2 < (e.r + m.r) ** 2) {
-          this.damageEnemy(e, m.dmg);
-          hit = true;
-          break;
-        }
-      }
-      if (!hit && this.boss && this.boss.phase !== 'dying' && this.hitBoss(m.x, m.y, m.r)) {
-        this.damageBoss(m.dmg);
-        hit = true;
-      }
-      if (hit) {
-        m.life = 0;
-        this.burst(m.x, m.y, 6, '#ffb347', 120);
-      }
-    }
-    this.missiles = this.missiles.filter((m) => m.life > 0);
-
-    // 궤도 방패
-    if (p.shields > 0) {
-      const orbs = this.orbPositions();
-      for (const o of orbs) {
-        for (const e of this.enemies) {
-          if (e.hp <= 0 || e.shieldCd > 0) continue;
-          if ((e.x - o.x) ** 2 + (e.y - o.y) ** 2 < (e.r + 7) ** 2) {
-            this.damageEnemy(e, 3);
-            e.shieldCd = 0.35;
-            this.burst(o.x, o.y, 4, '#20e3ff', 90);
+          this.hitEnemyWithBullet(e, b);
+          b.hit.add(e.id);
+          if (b.pierce > 0) b.pierce -= 1;
+          else {
+            consumed = true;
+            break;
           }
         }
-        for (let i = this.ebullets.length - 1; i >= 0; i--) {
-          const b = this.ebullets[i];
-          if ((b.x - o.x) ** 2 + (b.y - o.y) ** 2 < (b.r + 8) ** 2) {
-            this.burst(b.x, b.y, 4, '#9fe8ff', 80);
-            this.ebullets.splice(i, 1);
-            this.audio.hit();
-          }
-        }
-        if (this.boss && this.boss.phase !== 'dying' && this.hitBoss(o.x, o.y, 7)) {
-          this.damageBoss(1.6);
-          this.burst(o.x, o.y, 5, '#20e3ff', 100);
+      }
+
+      if (!consumed && this.convoy && this.convoy.hp > 0 && this.convoy.y > -20) {
+        const c = this.convoy;
+        if ((c.x - b.x) ** 2 + (c.y - b.y) ** 2 < (34 + b.r) ** 2) {
+          this.damageConvoy(b.dmg);
+          b.hit.add(-99);
+          if (b.pierce > 0) b.pierce -= 1;
+          else consumed = true;
         }
       }
-    }
 
-    // 적과 충돌
+      if (!consumed && this.elite && this.elite.hp > 0) {
+        const el = this.elite;
+        if ((el.x - b.x) ** 2 + (el.y - b.y) ** 2 < (34 + b.r) ** 2) {
+          this.damageElite(b.dmg);
+          if (b.pierce > 0) b.pierce -= 1;
+          else consumed = true;
+        }
+      }
+
+      if (!consumed) {
+        for (const a of this.asteroids) {
+          if (a.hp <= 0) continue;
+          if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (a.r + b.r) ** 2) {
+            a.hp -= b.dmg;
+            a.flash = 1;
+            this.burst(b.x, b.y, 3, '#cbd5e1', 80, 0.3);
+            if (a.hp <= 0) this.breakAsteroid(a);
+            if (b.pierce > 0) b.pierce -= 1;
+            else consumed = true;
+            break;
+          }
+        }
+      }
+
+      if (!consumed) {
+        for (const m of this.mines) {
+          if (m.hp <= 0) continue;
+          if ((m.x - b.x) ** 2 + (m.y - b.y) ** 2 < (m.r + b.r) ** 2) {
+            m.hp -= b.dmg;
+            m.flash = 1;
+            if (m.hp <= 0) {
+              this.explodeAt(m.x, m.y, 20, '#ffd166');
+              this.addScore(8);
+              this.audio.explode();
+            }
+            if (b.pierce > 0) b.pierce -= 1;
+            else consumed = true;
+            break;
+          }
+        }
+      }
+
+      if (!consumed && this.boss && this.boss.phase !== 'enter' && this.boss.phase !== 'dying') {
+        this.damageBossAt(b.x, b.y, b.r, b.dmg);
+      }
+
+      if (consumed) b.life = 0;
+    }
+    this.bullets = this.bullets.filter((b) => b.life > 0);
+
+    // 적 몸통 충돌
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
       if ((e.x - p.x) ** 2 + (e.y - p.y) ** 2 < (e.r + p.r) ** 2) {
         this.hurt(1);
         this.damageEnemy(e, 6);
-        if (e.kind === 'kamikaze') {
-          this.explodeAt(e.x, e.y, 26);
-          e.hp = 0;
-        }
       }
     }
+    if (this.elite && this.elite.hp > 0) {
+      const el = this.elite;
+      if ((el.x - p.x) ** 2 + (el.y - p.y) ** 2 < (34 + p.r) ** 2) this.hurt(1);
+    }
+    if (this.convoy && this.convoy.hp > 0) {
+      const c = this.convoy;
+      if ((c.x - p.x) ** 2 + (c.y - p.y) ** 2 < (34 + p.r) ** 2) this.hurt(1);
+    }
+    if (this.boss && this.boss.phase !== 'enter' && this.boss.phase !== 'dying') {
+      if (Math.abs(this.boss.x - p.x) < 88 && Math.abs(this.boss.y - p.y) < 46) this.hurt(1);
+    }
 
-    // 적 탄
+    // 적 탄 → 플레이어
     for (let i = this.ebullets.length - 1; i >= 0; i--) {
       const b = this.ebullets[i];
       if ((b.x - p.x) ** 2 + (b.y - p.y) ** 2 < (b.r + p.r) ** 2) {
@@ -1068,52 +2331,230 @@ export class Game {
       }
     }
 
-    // 보스 몸통
-    if (this.boss && this.boss.phase !== 'dying') {
-      const b = this.boss;
-      if (Math.abs(b.x - p.x) < 62 && Math.abs(b.y - p.y) < 46) this.hurt(2);
+    // 장애물 충돌
+    for (const a of this.asteroids) {
+      if (a.hp <= 0) continue;
+      if ((a.x - p.x) ** 2 + (a.y - p.y) ** 2 < (a.r + p.r) ** 2) {
+        this.hurt(1);
+        a.hp -= 6;
+        a.flash = 1;
+        if (a.hp <= 0) this.breakAsteroid(a);
+      }
+    }
+    this.asteroids = this.asteroids.filter((a) => a.hp > 0);
+  }
+
+  private hitEnemyWithBullet(e: Enemy, b: PBullet) {
+    const p = this.player;
+    let dmg = b.dmg;
+
+    if (p.nearBonus > 0 && Math.hypot(e.x - p.x, e.y - p.y) < 150) dmg *= 1 + p.nearBonus;
+
+    if (e.kind === 'shield' && !e.guardDown) {
+      const toBullet = Math.atan2(b.y - e.y, b.x - e.x);
+      if (Math.cos(toBullet - e.shieldFacing) > 0.35) {
+        dmg *= 0.22;
+        this.burst(b.x, b.y, 3, '#9fe8ff', 90, 0.3);
+      }
+    }
+    if (e.buffT > 0) dmg *= 0.62;
+
+    this.damageEnemy(e, dmg);
+    this.sparkHit(b.x, b.y, b.color);
+
+    // 연쇄
+    if (b.chain && p.modules.includes('chain')) {
+      let best: Enemy | null = null;
+      let bd = 130;
+      for (const o of this.enemies) {
+        if (o === e || o.hp <= 0) continue;
+        const d = Math.hypot(o.x - e.x, o.y - e.y);
+        if (d < bd) {
+          bd = d;
+          best = o;
+        }
+      }
+      if (best) {
+        this.arcs.push({
+          x1: e.x,
+          y1: e.y,
+          x2: best.x,
+          y2: best.y,
+          life: 0.18,
+          max: 0.18,
+          color: MODULES.chain.color,
+          width: 2.4,
+          seed: Math.random() * 100,
+        });
+        this.damageEnemy(best, dmg * 0.45);
+        this.audio.hit();
+      }
+    }
+
+    // 분열
+    if (b.split && b.kind !== 'frag' && p.modules.includes('split')) {
+      for (let i = 0; i < 3; i++) {
+        const ang = -Math.PI / 2 + (i - 1) * 0.7 + rand(-0.15, 0.15);
+        this.bullets.push({
+          x: b.x,
+          y: b.y,
+          vx: Math.cos(ang) * 430,
+          vy: Math.sin(ang) * 430,
+          r: 3.4,
+          dmg: b.dmg * 0.35,
+          life: 0.42,
+          pierce: 0,
+          kind: 'frag',
+          color: MODULES.split.color,
+          hit: new Set([e.id]),
+          chain: false,
+          split: false,
+          trail: 0,
+        });
+      }
+    }
+
+    // 소각
+    if (p.modules.includes('burn')) {
+      e.burn = 2.4;
+      e.burnTick = Math.min(e.burnTick || 0.25, 0.25);
     }
   }
 
-  private hitBoss(x: number, y: number, r: number) {
-    if (!this.boss) return false;
-    const b = this.boss;
-    const nx = clamp(x, b.x - 56, b.x + 56);
-    const ny = clamp(y, b.y - 34, b.y + 34);
-    return (nx - x) ** 2 + (ny - y) ** 2 < (r + 4) ** 2;
+  private sparkHit(x: number, y: number, color: string) {
+    this.burst(x, y, 2, '#ffffff', 70, 0.25);
+    this.burst(x, y, 1, color, 50, 0.3);
+    this.audio.hit();
   }
 
-  private damageEnemy(e: Enemy, dmg: number) {
+  damageEnemy(e: Enemy, dmg: number, dot = false) {
+    if (e.hp <= 0) return;
     e.hp -= dmg;
+    this.statDealt += dmg;
+    this.runDealt += dmg;
     e.flash = 1;
     if (e.hp <= 0) {
-      this.killEnemy(e);
-    } else {
-      this.burst(e.x, e.y, 2, '#ffffff', 60, 0.55);
-      this.audio.hit();
+      this.killEnemy(e, dot);
+    } else if (!dot) {
+      this.sparkHit(e.x, e.y, '#ffffff');
     }
   }
 
-  private killEnemy(e: Enemy) {
-    this.addScore(e.score);
+  private killEnemy(e: Enemy, dot: boolean) {
     const color =
-      e.kind === 'tank' ? '#ff7a59' : e.kind === 'fast' ? '#c6ff4d' : e.kind === 'zigzag' ? '#39e6ff' : e.kind === 'kamikaze' ? '#ff9f43' : '#a88bff';
-    this.explodeAt(e.x, e.y, e.r + 6, color);
-    this.pops.push({ x: e.x, y: e.y - 8, vy: -34, life: 0.8, text: `+${e.score}`, color });
-    this.audio.explode(e.kind === 'tank');
-    this.shake = Math.min(12, this.shake + (e.kind === 'tank' ? 5 : 1.6));
-    if (e.kind === 'kamikaze' || e.kind === 'tank') this.audio.hit();
+      e.kind === 'chaser'
+        ? '#c6a8ff'
+        : e.kind === 'sniper'
+          ? '#ffd166'
+          : e.kind === 'shield'
+            ? '#7cd4ff'
+            : e.kind === 'support'
+              ? '#7cf7c4'
+              : '#ff9f43';
+    this.explodeAt(e.x, e.y, e.r + 8, color);
+    this.pops.push({ x: e.x, y: e.y - 8, vy: -34, life: 0.8, max: 0.8, text: `+${e.score}`, color, size: 11 });
+    this.audio.explode(e.kind === 'shield');
+    this.shake = Math.min(12, this.shake + (e.kind === 'shield' ? 3.4 : 1.4));
+    this.addScore(e.score);
+    this.kills += 1;
+    this.statKills += 1;
+    this.combo += 1;
+    this.comboT = 2.6;
+
+    let energy = 5 * this.player.killEnergyMul;
+    if (this.player.modules.includes('salvage')) energy *= 2;
+    this.addEnergy(energy);
+    if (Math.random() < this.player.orbChance + (this.player.modules.includes('salvage') ? 0.18 : 0)) {
+      this.pickups.push({ x: e.x, y: e.y, vy: 30, kind: 'energy', life: 10, t: 0 });
+    }
+
+    if (this.player.modules.includes('burn') && dot) {
+      this.explodeAt(e.x, e.y, 26, '#ff9f43');
+      for (const o of this.enemies) {
+        if (o !== e && o.hp > 0 && Math.hypot(o.x - e.x, o.y - e.y) < 60) this.damageEnemy(o, 6);
+      }
+    }
+
+    if (e.kind === 'support') {
+      this.pops.push({ x: e.x, y: e.y - 24, vy: -30, life: 1, max: 1, text: '지원 끊김', color: '#7cf7c4', size: 10 });
+    }
+  }
+
+  private damageConvoy(dmg: number) {
+    const c = this.convoy;
+    if (!c) return;
+    c.hp -= dmg;
+    c.flash = 1;
+    this.statDealt += dmg;
+    this.runDealt += dmg;
+    this.sparkHit(c.x + rand(-16, 16), c.y + rand(-16, 16), '#ffd166');
+    if (c.hp <= 0) {
+      this.explodeAt(c.x, c.y, 48, '#ffd166');
+      this.audio.explode(true);
+      this.shake = 16;
+      this.addScore(300);
+      this.pops.push({ x: c.x, y: c.y, vy: -40, life: 1.4, max: 1.4, text: '수송선 파괴', color: '#ffd166', size: 13 });
+      for (let i = 0; i < 3; i++) {
+        this.pickups.push({ x: c.x + rand(-24, 24), y: c.y, vy: 36, kind: 'energy', life: 12, t: 0 });
+      }
+    }
+  }
+
+  private damageElite(dmg: number) {
+    const el = this.elite;
+    if (!el) return;
+    el.hp -= dmg;
+    el.flash = 1;
+    this.statDealt += dmg;
+    this.runDealt += dmg;
+    this.sparkHit(el.x + rand(-20, 20), el.y + rand(-20, 20), '#ff5c8a');
+    if (el.hp <= 0) {
+      this.explodeAt(el.x, el.y, 54, '#ff5c8a');
+      this.audio.explode(true);
+      this.shake = 20;
+      this.addScore(420);
+      this.pops.push({ x: el.x, y: el.y, vy: -40, life: 1.5, max: 1.5, text: '정예 격파', color: '#ff5c8a', size: 13 });
+      this.addEnergy(24);
+    }
+  }
+
+  private breakAsteroid(a: Asteroid) {
+    if (a.kind === 'crate') {
+      this.audio.explode();
+      this.pickups.push({
+        x: a.x,
+        y: a.y,
+        vy: 40,
+        kind: Math.random() < 0.45 ? 'hp' : 'energy',
+        life: 12,
+        t: 0,
+      });
+      this.addScore(15);
+    } else {
+      this.explodeAt(a.x, a.y, a.r, '#94a3b8');
+      this.audio.explode(a.r > 24);
+      this.addScore(6);
+    }
   }
 
   private hurt(dmg: number) {
     const p = this.player;
-    if (p.invuln > 0 || this.mode !== 'running') return;
+    if (this.mode !== 'running') return;
+    if (this.godMode) {
+      this.statTaken += dmg;
+      this.runTaken += dmg;
+      return;
+    }
+    if (p.invuln > 0) return;
     p.hp -= dmg;
-    p.invuln = 1.5;
+    p.invuln = 1.1;
+    p.hitFlash = 1;
     this.shake = 14;
-    this.flash = 0.75;
+    this.redFlash = 0.8;
+    this.statTaken += dmg;
+    this.runTaken += dmg;
     this.audio.playerHit();
-    this.burst(p.x, p.y, 12, '#ff5c8a', 180);
+    this.burst(p.x, p.y, 14, '#ff5c8a', 190, 0.5);
     if (p.hp <= 0) {
       p.hp = 0;
       this.die();
@@ -1121,17 +2562,29 @@ export class Game {
   }
 
   private die() {
-    this.explodeAt(this.player.x, this.player.y, 34, '#20e3ff');
-    this.explodeAt(this.player.x, this.player.y, 48, '#7c5cff');
+    this.explodeAt(this.player.x, this.player.y, 38, '#20e3ff');
+    this.explodeAt(this.player.x, this.player.y, 52, '#7c5cff');
     this.audio.stopMusic();
     this.audio.gameOver();
-    this.shake = 22;
-    const res = this.commitScore();
+    this.shake = 24;
+    this.sectorActive = false;
+    const res = this.finishRun(false);
     this.setMode('gameover');
-    this.handlers.onGameOver(res);
+    this.handlers.onResult(res);
   }
 
-  private commitScore(): Result {
+  private finishClear() {
+    const res = this.finishRun(true);
+    this.audio.stopMusic();
+    this.audio.clear();
+    this.boss = null;
+    this.sectorActive = false;
+    this.setMode('clear');
+    this.handlers.onResult(res);
+  }
+
+  private finishRun(cleared: boolean): Result {
+    if (this.bossStart) this.bossSeconds = this.elapsed - this.bossStart;
     const newBest = this.score > this.best;
     if (newBest) {
       this.best = this.score;
@@ -1142,263 +2595,186 @@ export class Game {
       }
     }
     this.bestNew = newBest;
+
+    const totalDealt = this.runDealt;
+    const report: BalanceReport = {
+      totalSeconds: Number(this.elapsed.toFixed(1)),
+      bossSeconds: Number(this.bossSeconds.toFixed(1)),
+      sectors: this.stats,
+      dps: Number((totalDealt / Math.max(1, this.elapsed)).toFixed(2)),
+      taken: Math.round(this.runTaken),
+      weapon: this.player.weapon,
+      modules: [...this.player.modules],
+      cleared,
+      savedAt: new Date().toISOString(),
+    };
+    this.balance = report;
+    try {
+      localStorage.setItem(BALANCE_KEY, JSON.stringify(report));
+    } catch {
+      /* noop */
+    }
+    if (typeof console !== 'undefined') {
+      console.info(
+        `[STAR RAID balance] ${report.totalSeconds}s · boss ${report.bossSeconds}s · dps ${report.dps} · taken ${report.taken} · ${report.cleared ? 'CLEAR' : 'GAME OVER'}`,
+        report.sectors,
+      );
+    }
+
     return {
       score: this.score,
       best: this.best,
       newBest,
-      stage: this.stage,
-      level: this.level,
+      sector: this.sector,
+      kills: this.kills,
+      graze: this.graze,
+      time: this.elapsed,
+      weapon: this.player.weapon,
+      modules: [...this.player.modules],
+      cleared,
+      bossParts: this.boss ? [this.boss.left.alive, this.boss.right.alive].filter((a) => !a).length : 0,
     };
   }
 
   private addScore(n: number) {
     this.score += n;
-    while (this.score >= this.nextLevelAt) {
-      this.nextLevelAt += 100;
-      this.level += 1;
-      this.queueUpgrade();
-    }
   }
 
-  // ---------------- boss ----------------
-
-  private spawnBoss() {
-    this.boss = {
-      x: W / 2,
-      y: -110,
-      hp: 320,
-      maxHp: 320,
-      t: 0,
-      phase: 'enter',
-      pat: 0,
-      patT: 0,
-      shotT: 0,
-      burst: 0,
-      flash: 0,
-      dashFromX: W / 2,
-      dashFromY: 200,
-      dashToX: W / 2,
-      dashToY: 200,
-      deathT: 1.8,
-      exploded: 0,
-    };
-    this.palTarget = 3;
-    this.audio.playTrack('boss');
-    this.audio.bossWarn();
-    this.showBanner('WARNING', '보스 함선 접근 중', 2.4);
-    this.clearEnemyBullets();
-    this.shake = 8;
-  }
-
-  private updateBoss(dt: number) {
-    const b = this.boss;
-    if (!b) return;
-    b.t += dt;
-    if (b.flash > 0) b.flash = Math.max(0, b.flash - dt * 5);
-
-    if (b.phase === 'enter') {
-      b.y += 78 * dt;
-      if (b.y >= 200) {
-        b.y = 200;
-        b.phase = 'fight';
-        b.pat = 0;
-        b.patT = 0;
-        b.shotT = 0.6;
-      }
-      return;
-    }
-
-    if (b.phase === 'dying') {
-      b.deathT -= dt;
-      b.x += Math.sin(b.t * 4) * 20 * dt;
-      if (b.t > b.exploded * 0.14 && b.exploded < 12) {
-        b.exploded++;
-        this.explodeAt(b.x + rand(-60, 60), b.y + rand(-34, 34), rand(14, 30), Math.random() < 0.5 ? '#ffd166' : '#ff5c8a');
-        this.audio.explode(true);
-        this.shake = Math.min(20, this.shake + 3);
-      }
-      if (b.deathT <= 0) this.finishClear();
-      return;
-    }
-
-    if (b.phase === 'fight') {
-      b.x = W / 2 + Math.sin(b.t * 0.85) * 112;
-      b.y = 200 + Math.sin(b.t * 0.6) * 8;
-      b.patT += dt;
-      if (b.pat === 0) {
-        // 부채꼴 탄
-        b.shotT -= dt;
-        if (b.shotT <= 0) {
-          this.bossFan();
-          b.shotT = 0.62;
-        }
-        if (b.patT > 2.6) this.nextBossPattern();
-      } else if (b.pat === 1) {
-        // 직선 연속 탄
-        b.shotT -= dt;
-        if (b.shotT <= 0) {
-          this.bossBurst();
-          b.shotT = 0.12;
-        }
-        if (b.patT > 2.4) this.nextBossPattern();
-      } else {
-        // 돌진 준비
-        b.shotT -= dt;
-        if (b.patT < 0.75) {
-          if (Math.random() < 0.6) {
-            this.particles.push({
-              x: b.x + rand(-50, 50),
-              y: b.y + rand(-26, 26),
-              vx: rand(-30, 30),
-              vy: rand(-10, 40),
-              life: 0.4,
-              max: 0.4,
-              size: rand(2, 4),
-              color: '#ff3355',
-              drag: 0.9,
-            });
-          }
-        } else if (b.patT < 1.32) {
-          b.phase = 'dash';
-          b.dashFromX = b.x;
-          b.dashFromY = b.y;
-          b.dashToX = this.player.x;
-          b.dashToY = clamp(this.player.y - 60, 300, H - 260);
-          b.patT = 0;
-          this.audio.bossDash();
-        }
-      }
-      return;
-    }
-
-    if (b.phase === 'dash') {
-      b.patT += dt;
-      const k = clamp(b.patT / 0.62, 0, 1);
-      const e = k * k;
-      b.x = b.dashFromX + (b.dashToX - b.dashFromX) * e;
-      b.y = b.dashFromY + (b.dashToY - b.dashFromY) * e;
-      if (Math.random() < 0.9) {
-        this.particles.push({
-          x: b.x + rand(-40, 40),
-          y: b.y + rand(-24, 24),
-          vx: rand(-40, 40),
-          vy: rand(-60, 10),
-          life: 0.35,
-          max: 0.35,
-          size: rand(2, 5),
-          color: '#ff3355',
-          drag: 0.86,
-        });
-      }
-      if (k >= 1) {
-        b.phase = 'return';
-        b.patT = 0;
-        b.dashFromX = b.x;
-        b.dashFromY = b.y;
-        this.shake = Math.max(this.shake, 8);
-      }
-      return;
-    }
-
-    if (b.phase === 'return') {
-      b.patT += dt;
-      const k = clamp(b.patT / 1.1, 0, 1);
-      b.x = b.dashFromX + (W / 2 - b.dashFromX) * k;
-      b.y = b.dashFromY + (200 - b.dashFromY) * k;
-      if (k >= 1) {
-        b.phase = 'fight';
-        b.pat = 0;
-        b.patT = 0;
-        b.shotT = 0.5;
-      }
-    }
-  }
-
-  private nextBossPattern() {
-    const b = this.boss;
-    if (!b) return;
-    b.pat = (b.pat + 1) % 3;
-    b.patT = 0;
-    b.shotT = b.pat === 1 ? 0.15 : 0.55;
-    b.burst = 0;
-  }
-
-  private bossFan() {
-    const b = this.boss;
-    if (!b) return;
-    const n = 9;
-    for (let i = 0; i < n; i++) {
-      const ang = Math.PI / 2 + (i - (n - 1) / 2) * 0.16;
-      this.ebullets.push({
-        x: b.x,
-        y: b.y + 34,
-        vx: Math.cos(ang) * 175,
-        vy: Math.sin(ang) * 175,
-        r: 6,
-        dmg: 1,
-        color: '#ff4d6d',
-      });
-    }
-    this.audio.missile();
-  }
-
-  private bossBurst() {
-    const b = this.boss;
-    if (!b) return;
+  private addEnergy(n: number) {
     const p = this.player;
-    for (const side of [-42, 42]) {
-      const sx = b.x + side;
-      const sy = b.y + 26;
-      const ang = Math.atan2(p.y - sy, p.x - sx);
-      this.ebullets.push({
-        x: sx,
-        y: sy,
-        vx: Math.cos(ang) * 275,
-        vy: Math.sin(ang) * 275,
-        r: 5,
-        dmg: 1,
-        color: '#ff9f43',
-      });
+    if (p.overdriveT > 0) return;
+    p.energy = clamp(p.energy + n, 0, p.energyMax);
+    if (p.energy >= p.energyMax) {
+      this.pops.push({ x: p.x, y: p.y - 34, vy: -26, life: 0.9, max: 0.9, text: 'OVERDRIVE READY', color: '#ffe9a8', size: 10 });
     }
-    this.audio.shoot();
   }
 
-  private damageBoss(dmg: number) {
+  private pushEBullet(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    r: number,
+    dmg: number,
+    color: string,
+    kind: EBullet['kind'] = 'normal',
+  ) {
+    this.ebullets.push({ x, y, vx, vy, r, dmg, color, grazed: false, kind });
+  }
+
+  private clearEnemyBullets() {
+    for (const b of this.ebullets) this.burst(b.x, b.y, 2, b.color, 60, 0.3);
+    this.ebullets = [];
+  }
+
+  // ---------------- boss damage ----------------
+
+  damageBossAt(x: number, y: number, r: number, dmg: number) {
     const b = this.boss;
-    if (!b || b.phase === 'dying') return;
-    b.hp -= dmg;
-    b.flash = 1;
-    this.audio.hit();
-    this.burst(b.x + rand(-50, 50), b.y + rand(-30, 30), 2, '#ffd166', 80, 0.5);
-    if (b.hp <= 0) {
-      b.hp = 0;
-      b.phase = 'dying';
-      b.deathT = 1.8;
-      b.t = 0;
-      b.exploded = 0;
-      this.score += 500;
-      this.pops.push({ x: b.x, y: b.y, vy: -40, life: 1.4, text: '+500', color: '#ffd166' });
-      this.audio.explode(true);
-      this.shake = 20;
-      this.clearEnemyBullets();
+    if (!b || b.phase === 'enter' || b.phase === 'dying') return;
+    const parts: { key: 'left' | 'right' | 'core'; px: number; py: number; pr: number }[] = [];
+    if (b.left.alive) {
+      const l = this.partPos('left');
+      parts.push({ key: 'left', px: l.x, py: l.y, pr: 27 });
+    }
+    if (b.right.alive) {
+      const r = this.partPos('right');
+      parts.push({ key: 'right', px: r.x, py: r.y, pr: 27 });
+    }
+    const c = this.partPos('core');
+    parts.push({ key: 'core', px: c.x, py: c.y, pr: 30 });
+
+    let target: (typeof parts)[number] | null = null;
+    let bestD = Infinity;
+    for (const pt of parts) {
+      const dxy = (pt.px - x) ** 2 + (pt.py - y) ** 2;
+      if (dxy < (pt.pr + r) ** 2 && dxy < bestD) {
+        bestD = dxy;
+        target = pt;
+      }
+    }
+    if (!target) return;
+
+    let mul = 1;
+    if (b.phase === 'recover') mul = 1.3;
+    if (target.key === 'core' && (b.left.alive || b.right.alive)) mul *= 0.28;
+    if (target.key === 'core' && !b.left.alive && !b.right.alive) mul *= 1.15;
+    const p = this.player;
+    if (p.nearBonus > 0 && Math.hypot(target.px - p.x, target.py - p.y) < 200) mul *= 1 + p.nearBonus * 0.6;
+    const final = dmg * mul;
+    this.statDealt += final;
+    this.runDealt += final;
+
+    if (target.key === 'core') {
+      b.core.hp -= final;
+      b.core.flash = 1;
+      this.sparkHit(x, y, '#ffd166');
+      if (b.core.hp <= 0) {
+        b.core.hp = 0;
+        this.bossDeath();
+      }
+    } else {
+      const part = target.key === 'left' ? b.left : b.right;
+      part.hp -= final;
+      part.flash = 1;
+      this.sparkHit(x, y, '#ff8ba0');
+      if (part.hp <= 0) {
+        part.hp = 0;
+        part.alive = false;
+        this.breakBossPart(target.key);
+      }
     }
   }
 
-  private finishClear() {
-    const res = this.commitScore();
-    this.audio.stopMusic();
-    this.audio.clear();
-    this.setMode('clear');
-    this.boss = null;
-    this.hud.bossHp = 0;
-    this.hud.bossMax = 0;
-    this.handlers.onClear(res);
+  private breakBossPart(key: 'left' | 'right') {
+    const b = this.boss;
+    if (!b) return;
+    const pos = this.partPos(key);
+    this.explodeAt(pos.x, pos.y, 52, '#ff8ba0');
+    this.explodeAt(pos.x, pos.y, 30, '#ffd166');
+    this.audio.partBreak();
+    this.shake = 22;
+    this.addScore(400);
+    this.addEnergy(20);
+    this.pops.push({
+      x: pos.x,
+      y: pos.y - 20,
+      vy: -36,
+      life: 1.6,
+      max: 1.6,
+      text: key === 'left' ? '좌 포대 파괴' : '우 포대 파괴',
+      color: '#ff8ba0',
+      size: 13,
+    });
+    const other = key === 'left' ? b.right : b.left;
+    if (!other.alive) {
+      this.showBanner('CORE EXPOSED', '코어 장갑 해제 · 피해 증가', 'good', 2.2);
+      this.addScore(300);
+      this.shake = 18;
+    } else {
+      this.showBanner(key === 'left' ? '좌 포대 파괴' : '우 포대 파괴', key === 'left' ? '부채꼴 탄막 중단' : '조준 레이저 중단', 'good', 1.8);
+    }
+  }
+
+  private bossDeath() {
+    const b = this.boss;
+    if (!b) return;
+    b.phase = 'dying';
+    b.deathT = 2.6;
+    b.t = 0;
+    b.exploded = 0;
+    this.addScore(2200);
+    this.audio.explode(true);
+    this.shake = 24;
+    this.clearEnemyBullets();
+    this.lasers = [];
+    this.pops.push({ x: b.x, y: b.y - 30, vy: -40, life: 2, max: 2, text: '전함 격침', color: '#ffd166', size: 15 });
   }
 
   // ---------------- effects ----------------
 
-  private explodeAt(x: number, y: number, r: number, color = '#ff9f43') {
-    const n = Math.round(clamp(r * 0.9, 10, 34));
+  explodeAt(x: number, y: number, r: number, color = '#ff9f43') {
+    const n = Math.round(clamp(r * 0.9, 10, 36));
     for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2;
       const sp = rand(40, 60 + r * 4);
@@ -1407,27 +2783,18 @@ export class Game {
         y,
         vx: Math.cos(ang) * sp,
         vy: Math.sin(ang) * sp,
-        life: rand(0.3, 0.75),
-        max: 0.75,
-        size: rand(1.6, 3.4),
+        life: rand(0.3, 0.8),
+        max: 0.8,
+        size: rand(1.6, 3.6),
         color: Math.random() < 0.35 ? '#ffffff' : color,
         drag: 0.9,
+        glow: Math.random() < 0.5,
       });
     }
-    this.particles.push({
-      x,
-      y,
-      vx: 0,
-      vy: 0,
-      life: 0.32,
-      max: 0.32,
-      size: r * 1.1,
-      color,
-      drag: 1,
-    });
+    this.particles.push({ x, y, vx: 0, vy: 0, life: 0.34, max: 0.34, size: r * 1.15, color, drag: 1 });
   }
 
-  private burst(x: number, y: number, n: number, color: string, speed: number, life = 0.4) {
+  burst(x: number, y: number, n: number, color: string, speed: number, life = 0.4) {
     for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2;
       const sp = rand(speed * 0.3, speed);
@@ -1445,18 +2812,13 @@ export class Game {
     }
   }
 
-  private orbPositions() {
-    const p = this.player;
-    const out: { x: number; y: number }[] = [];
-    const n = p.shields;
-    for (let i = 0; i < n; i++) {
-      const a = p.shieldAngle + (i / n) * Math.PI * 2;
-      out.push({ x: p.x + Math.cos(a) * 46, y: p.y + Math.sin(a) * 46 });
-    }
-    return out;
-  }
-
   // ---------------- HUD ----------------
+
+  render() {
+    this.ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    this.ctx.clearRect(0, 0, W, H);
+    drawScene(this);
+  }
 
   private updateHud() {
     const p = this.player;
@@ -1466,525 +2828,196 @@ export class Game {
     h.best = this.best;
     h.hp = p.hp;
     h.maxHp = p.maxHp;
-    h.stage = this.stage;
-    h.level = this.level;
-    h.stageProgress = this.boss ? 1 : clamp(this.stageElapsed / STAGE_SECONDS, 0, 1);
-    h.bossHp = this.boss ? Math.max(0, this.boss.hp) : 0;
-    h.bossMax = this.boss ? this.boss.maxHp : 0;
+    h.energy = p.energy;
+    h.energyMax = p.energyMax;
+    h.overdrive = p.overdriveT > 0;
+    h.overdriveT = p.overdriveT;
+    h.dashMax = p.dashMax;
+    h.dashCharges = p.dashCharges.filter((v) => v <= 0).length;
+    h.dashCd = p.dashCharges.length ? 1 - Math.min(...p.dashCharges) / (2.4 * p.dashRechargeMul) : 0;
+    h.sector = this.sector;
+    h.mission = this.mission;
+    h.missionName = this.sector > TOTAL_SECTORS ? '최종 전투' : MISSION[this.mission].name;
+    h.missionGoal = this.sector > TOTAL_SECTORS ? '3개 부위를 파괴하라' : MISSION[this.mission].goal;
+    h.weapon = p.weapon;
+    h.modules = p.modules;
+    h.kills = this.kills;
+    h.graze = this.graze;
+    h.time = this.time;
+    h.elapsed = this.elapsed;
+    h.combo = this.combo;
     h.banner = this.bannerT > 0 ? this.banner : '';
     h.bannerSub = this.bannerT > 0 ? this.bannerSub : '';
-  }
+    h.bannerTone = this.bannerTone;
 
-  // ---------------- render ----------------
+    if (this.sector > TOTAL_SECTORS) h.progress = 1;
+    else if (this.mission === 'escort' && this.convoy) h.progress = clamp(1 - this.convoy.hp / this.convoy.maxHp, 0, 1);
+    else if (this.mission === 'elite' && this.elite) h.progress = clamp(1 - this.elite.hp / this.elite.maxHp, 0, 1);
+    else h.progress = clamp(this.sectorElapsed / Math.max(1, this.sectorDuration), 0, 1);
 
-  private render() {
-    const ctx = this.ctx;
-    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    h.bonus =
+      this.sector > TOTAL_SECTORS
+        ? '보스 · 부위 3개'
+        : this.mission === 'escort'
+          ? '수송선 격파 시 무기 선택권'
+          : this.mission === 'elite'
+            ? '정예 격파 시 개조 모듈'
+            : this.bonusState;
 
-    ctx.save();
-    if (this.shake > 0.3) {
-      ctx.translate(rand(-this.shake, this.shake) * 0.5, rand(-this.shake, this.shake) * 0.5);
-    }
-    this.drawBackground();
-
-    if (this.mode !== 'title') {
-      this.drawEntities();
-    }
-    ctx.restore();
-
-    if (this.flash > 0) {
-      ctx.fillStyle = `rgba(255,70,110,${this.flash * 0.3})`;
-      ctx.fillRect(0, 0, W, H);
-    }
-  }
-
-  private drawBackground() {
-    const ctx = this.ctx;
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, this.pal.a);
-    g.addColorStop(0.55, this.pal.b);
-    g.addColorStop(1, this.pal.a);
-    ctx.fillStyle = g;
-    ctx.fillRect(-30, -30, W + 60, H + 60);
-
-    // 성운 덩어리
-    const blobs = [
-      { x: W * 0.2 + Math.sin(this.time * 0.05) * 16, y: H * 0.3, r: 230, a: 0.16 },
-      { x: W * 0.85 + Math.cos(this.time * 0.06) * 14, y: H * 0.62, r: 260, a: 0.13 },
-      { x: W * 0.5, y: H * 0.9 + Math.sin(this.time * 0.04) * 10, r: 220, a: 0.1 },
-    ];
-    for (const b of blobs) {
-      const rg = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
-      rg.addColorStop(0, this.withAlpha(this.pal.neb, b.a));
-      rg.addColorStop(1, this.withAlpha(this.pal.neb, 0));
-      ctx.fillStyle = rg;
-      ctx.fillRect(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
-    }
-
-    // 별
-    for (const s of this.stars) {
-      const a = 0.25 + s.z * 0.65;
-      ctx.fillStyle = `rgba(255,255,255,${a})`;
-      ctx.fillRect(s.x, s.y, s.s, s.s);
-    }
-
-    // 아래쪽 안개
-    const fg = ctx.createLinearGradient(0, H - 220, 0, H);
-    fg.addColorStop(0, 'rgba(0,0,0,0)');
-    fg.addColorStop(1, this.withAlpha(this.pal.neb, 0.14));
-    ctx.fillStyle = fg;
-    ctx.fillRect(0, H - 220, W, 220);
-  }
-
-  private withAlpha(color: string, a: number) {
-    if (color.startsWith('rgb(')) return color.replace('rgb(', 'rgba(').replace(')', `,${a})`);
-    return color;
-  }
-
-  private drawTitleShip() {
-    const ctx = this.ctx;
-    const t = this.time;
-    ctx.save();
-    ctx.translate(W / 2, H * 0.68 + Math.sin(t * 1.4) * 8);
-    ctx.globalAlpha = 0.9;
-    this.drawShip(0, 0, false);
-    ctx.restore();
-  }
-
-  private drawEntities() {
-    const ctx = this.ctx;
-    if (this.boss) this.drawBoss();
-    for (const e of this.enemies) this.drawEnemy(e);
-    for (const b of this.lasers) this.drawLaser(b);
-    for (const m of this.missiles) this.drawMissile(m);
-    for (const b of this.ebullets) this.drawEBullet(b);
-    if (this.mode !== 'gameover') this.drawPlayer();
-    this.drawParticles();
-    this.drawPops();
-    if (this.boss && this.boss.phase !== 'dying') ctx.globalAlpha = 1;
-  }
-
-  private drawPlayer() {
-    const p = this.player;
-    if (this.mode === 'gameover') return;
-    const blink = p.invuln > 0 && Math.floor(this.time * 14) % 2 === 0;
-    if (blink) return;
-    this.drawShip(p.x, p.y, true);
-    // 방패 궤도 링
-    if (p.shields > 0) {
-      this.ctx.strokeStyle = 'rgba(32,227,255,0.12)';
-      this.ctx.lineWidth = 1;
-      this.ctx.beginPath();
-      this.ctx.arc(p.x, p.y, 46, 0, Math.PI * 2);
-      this.ctx.stroke();
-    }
-    // 방패 구체
-    const orbs = this.orbPositions();
-    for (const o of orbs) {
-      const g = this.ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, 9);
-      g.addColorStop(0, 'rgba(255,255,255,1)');
-      g.addColorStop(0.4, 'rgba(32,227,255,0.9)');
-      g.addColorStop(1, 'rgba(32,227,255,0)');
-      this.ctx.fillStyle = g;
-      this.ctx.beginPath();
-      this.ctx.arc(o.x, o.y, 9, 0, Math.PI * 2);
-      this.ctx.fill();
-      this.ctx.strokeStyle = 'rgba(160,245,255,0.8)';
-      this.ctx.lineWidth = 1;
-      this.ctx.beginPath();
-      this.ctx.arc(o.x, o.y, 6, 0, Math.PI * 2);
-      this.ctx.stroke();
+    if (this.boss) {
+      const b = this.boss;
+      const bh: BossHud = {
+        left: Math.max(0, b.left.hp),
+        leftMax: b.left.maxHp,
+        right: Math.max(0, b.right.hp),
+        rightMax: b.right.maxHp,
+        core: Math.max(0, b.core.hp),
+        coreMax: b.core.maxHp,
+        exposed: !b.left.alive && !b.right.alive,
+        enraged: b.enraged,
+        phase: b.phase,
+        pattern: b.phase === 'telegraph' ? '예고' : b.phase === 'attack' ? '공격' : b.phase === 'recover' ? '빈틈' : b.phase === 'dying' ? '침몰' : '접근',
+      };
+      h.boss = bh;
+    } else {
+      h.boss = null;
     }
   }
 
-  private drawShip(x: number, y: number, flame: boolean) {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.translate(x, y);
-    if (flame) ctx.scale(1.12, 1.12);
+  // ---------------- verify hooks (#qa) ----------------
 
-    if (flame) {
-      const f = 12 + Math.random() * 12;
-      const fg = ctx.createLinearGradient(0, 16, 0, 16 + f);
-      fg.addColorStop(0, 'rgba(255,255,255,0.95)');
-      fg.addColorStop(0.4, 'rgba(80,220,255,0.9)');
-      fg.addColorStop(1, 'rgba(124,92,255,0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.moveTo(-5, 14);
-      ctx.lineTo(0, 16 + f);
-      ctx.lineTo(5, 14);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // 날개
-    ctx.fillStyle = '#241a52';
-    ctx.strokeStyle = 'rgba(140,120,255,0.65)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(-6, 2);
-    ctx.lineTo(-20, 12);
-    ctx.lineTo(-12, 16);
-    ctx.lineTo(-5, 12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(6, 2);
-    ctx.lineTo(20, 12);
-    ctx.lineTo(12, 16);
-    ctx.lineTo(5, 12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // 본체
-    const bg = ctx.createLinearGradient(0, -22, 0, 16);
-    bg.addColorStop(0, '#f2f8ff');
-    bg.addColorStop(0.5, '#9db9ff');
-    bg.addColorStop(1, '#5b48c9');
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.moveTo(0, -22);
-    ctx.lineTo(7, -2);
-    ctx.lineTo(6, 14);
-    ctx.lineTo(-6, 14);
-    ctx.lineTo(-7, -2);
-    ctx.closePath();
-    ctx.fill();
-
-    // 조종석
-    ctx.fillStyle = 'rgba(32,227,255,0.95)';
-    ctx.beginPath();
-    ctx.ellipse(0, -5, 3, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 날개 불빛
-    ctx.fillStyle = '#20e3ff';
-    ctx.fillRect(-20, 12, 3, 3);
-    ctx.fillRect(17, 12, 3, 3);
-    ctx.restore();
+  debugStart(weapon: WeaponId = 'cannon') {
+    this.start(weapon);
   }
-
-  private drawLaser(b: Laser) {
-    const ctx = this.ctx;
-    const g = ctx.createLinearGradient(0, b.y - 16, 0, b.y + 6);
-    g.addColorStop(0, 'rgba(32,227,255,0)');
-    g.addColorStop(0.5, 'rgba(32,227,255,0.95)');
-    g.addColorStop(1, 'rgba(190,255,255,0.9)');
-    ctx.strokeStyle = g;
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(b.x, b.y - 18);
-    ctx.lineTo(b.x, b.y + 4);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(b.x, b.y - 14);
-    ctx.lineTo(b.x, b.y + 2);
-    ctx.stroke();
+  debugFillEnergy() {
+    this.player.energy = this.player.energyMax;
   }
-
-  private drawMissile(m: Missile) {
-    const ctx = this.ctx;
-    const ang = Math.atan2(m.vy, m.vx);
-    ctx.save();
-    ctx.translate(m.x, m.y);
-    ctx.rotate(ang + Math.PI / 2);
-    ctx.fillStyle = '#ffca7a';
-    ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(4, 4);
-    ctx.lineTo(-4, 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = 'rgba(255,120,60,0.9)';
-    ctx.fillRect(-2, 4, 4, 5);
-    ctx.restore();
+  debugAddEnergy(n: number) {
+    this.player.energy = clamp(this.player.energy + n, 0, this.player.energyMax);
   }
-
-  private drawEBullet(b: EBullet) {
-    const ctx = this.ctx;
-    const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r * 2.4);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.35, b.color);
-    g.addColorStop(1, 'rgba(255,60,90,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, b.r * 2.4, 0, Math.PI * 2);
-    ctx.fill();
+  debugHurt(n = 1) {
+    this.hurt(n);
   }
-
-  private drawEnemy(e: Enemy) {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.translate(e.x, e.y);
-    const flash = e.flash > 0;
-    switch (e.kind) {
-      case 'grunt': {
-        ctx.rotate(0);
-        const g = ctx.createLinearGradient(0, -14, 0, 14);
-        g.addColorStop(0, flash ? '#ffffff' : '#c4a6ff');
-        g.addColorStop(1, flash ? '#ffffff' : '#5b2bb8');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(0, 14);
-        ctx.lineTo(13, -8);
-        ctx.lineTo(6, -12);
-        ctx.lineTo(-6, -12);
-        ctx.lineTo(-13, -8);
-        ctx.closePath();
-        ctx.fill();
-        ctx.fillStyle = 'rgba(10,0,30,0.55)';
-        ctx.beginPath();
-        ctx.arc(0, 0, 4, 0, Math.PI * 2);
-        ctx.fill();
-        break;
-      }
-      case 'fast': {
-        const g = ctx.createLinearGradient(0, -14, 0, 14);
-        g.addColorStop(0, flash ? '#fff' : '#eaffb0');
-        g.addColorStop(1, flash ? '#fff' : '#7bbf1f');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(0, 16);
-        ctx.lineTo(8, -10);
-        ctx.lineTo(0, -3);
-        ctx.lineTo(-8, -10);
-        ctx.closePath();
-        ctx.fill();
-        break;
-      }
-      case 'tank': {
-        ctx.rotate(e.t * 0.5);
-        const g = ctx.createLinearGradient(-22, -22, 22, 22);
-        g.addColorStop(0, flash ? '#ffffff' : '#ff8e6e');
-        g.addColorStop(1, flash ? '#ffffff' : '#8c1f2c');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        for (let i = 0; i < 6; i++) {
-          const a = (Math.PI / 3) * i - Math.PI / 2;
-          const px = Math.cos(a) * 22;
-          const py = Math.sin(a) * 22;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255,190,160,0.7)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.rotate(-e.t * 0.5);
-        ctx.fillStyle = '#ffe1c9';
-        ctx.beginPath();
-        ctx.arc(0, 0, 6, 0, Math.PI * 2);
-        ctx.fill();
-        // 체력바
-        const w = 40;
-        const ratio = Math.max(0, e.hp / e.maxHp);
-        ctx.fillStyle = 'rgba(0,0,0,0.55)';
-        ctx.fillRect(-w / 2, -34, w, 4);
-        ctx.fillStyle = '#ff5c8a';
-        ctx.fillRect(-w / 2, -34, w * ratio, 4);
-        break;
-      }
-      case 'zigzag': {
-        ctx.rotate(Math.PI / 4 + Math.sin(e.t * 4) * 0.15);
-        const g = ctx.createLinearGradient(-12, -12, 12, 12);
-        g.addColorStop(0, flash ? '#fff' : '#c9fbff');
-        g.addColorStop(1, flash ? '#fff' : '#0693a8');
-        ctx.fillStyle = g;
-        ctx.fillRect(-10, -10, 20, 20);
-        ctx.strokeStyle = 'rgba(220,255,255,0.8)';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(-10, -10, 20, 20);
-        ctx.fillStyle = 'rgba(4,30,40,0.7)';
-        ctx.fillRect(-4, -4, 8, 8);
-        break;
-      }
-      case 'kamikaze': {
-        const pulse = 1 + Math.sin(e.t * 12) * 0.1;
-        ctx.scale(pulse, pulse);
-        const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 17);
-        g.addColorStop(0, flash ? '#fff' : '#fff2c9');
-        g.addColorStop(0.45, flash ? '#fff' : '#ff9f43');
-        g.addColorStop(1, flash ? '#fff' : 'rgba(255,60,40,0.1)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        for (let i = 0; i < 10; i++) {
-          const a = (Math.PI / 5) * i;
-          const rr = i % 2 === 0 ? 16 : 9;
-          const px = Math.cos(a) * rr;
-          const py = Math.sin(a) * rr;
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
-        break;
-      }
-      default:
-        break;
-    }
-    ctx.restore();
+  debugHeal() {
+    this.heal(this.player.maxHp);
   }
-
-  private drawBoss() {
+  debugKillAll() {
+    for (const e of [...this.enemies]) this.damageEnemy(e, 9999);
+  }
+  debugSpawn(kind: EnemyKind) {
+    this.spawnEnemy(kind, rand(PLAY.l + 50, PLAY.r - 50), rand(120, 260));
+  }
+  debugSpawnAll() {
+    const kinds: EnemyKind[] = ['chaser', 'sniper', 'shield', 'support', 'miner'];
+    kinds.forEach((k, i) => this.spawnEnemy(k, PLAY.l + 60 + i * 62, 140 + (i % 2) * 60));
+  }
+  debugGrazeTest() {    const p = this.player;
+    this.ebullets.push({
+      x: p.x + 20,
+      y: p.y - 90,
+      vx: 0,
+      vy: 320,
+      r: 5,
+      dmg: 1,
+      color: '#ffd166',
+      grazed: false,
+      kind: 'normal',
+    });
+  }
+  debugEndSector(success = true) {
+    this.sectorBonus = this.mission === 'escort' ? 'weapon' : this.mission === 'elite' ? 'module' : null;
+    if (success) this.sectorElapsed = this.sectorDuration;
+    this.endSector(success);
+  }
+  debugSkipToBoss() {
+    this.flow = [];
+    this.sector = TOTAL_SECTORS;
+    this.startBoss();
+  }
+  debugBossPart(key: 'left' | 'right') {
     const b = this.boss;
     if (!b) return;
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.translate(b.x, b.y);
-    const charging = b.phase === 'fight' && b.pat === 2 && b.patT < 0.75;
-    if (charging) {
-      const cg = ctx.createRadialGradient(0, 0, 10, 0, 0, 110);
-      cg.addColorStop(0, 'rgba(255,51,85,0.35)');
-      cg.addColorStop(1, 'rgba(255,51,85,0)');
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(0, 0, 110, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 본체
-    const g = ctx.createLinearGradient(0, -40, 0, 40);
-    g.addColorStop(0, '#43101f');
-    g.addColorStop(0.5, '#1d060e');
-    g.addColorStop(1, '#0b0206');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(-66, -10);
-    ctx.lineTo(-46, -32);
-    ctx.lineTo(-16, -38);
-    ctx.lineTo(0, -46);
-    ctx.lineTo(16, -38);
-    ctx.lineTo(46, -32);
-    ctx.lineTo(66, -10);
-    ctx.lineTo(48, 30);
-    ctx.lineTo(20, 40);
-    ctx.lineTo(-20, 40);
-    ctx.lineTo(-48, 30);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,90,120,0.8)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // 장갑 패널과 측면 포드
-    ctx.save();
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(255,130,155,0.18)';
-    ctx.lineWidth = 1;
-    for (const sx of [-40, -18, 18, 40]) {
-      ctx.beginPath();
-      ctx.moveTo(sx, -44);
-      ctx.lineTo(sx, 42);
-      ctx.stroke();
-    }
-    const panel = ctx.createLinearGradient(0, -46, 0, 10);
-    panel.addColorStop(0, 'rgba(255,180,195,0.12)');
-    panel.addColorStop(1, 'rgba(255,120,150,0)');
-    ctx.fillStyle = panel;
-    ctx.fillRect(-66, -46, 132, 26);
-    ctx.restore();
-
-    ctx.fillStyle = '#3a0d1a';
-    ctx.strokeStyle = 'rgba(255,120,150,0.45)';
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.roundRect(side * 52 - 12, 2, 24, 30, 6);
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // 하단 엔진 불빛
-    for (const ex of [-26, 0, 26]) {
-      const eg = ctx.createRadialGradient(ex, 34, 0, ex, 34, 12);
-      eg.addColorStop(0, 'rgba(255,80,110,0.9)');
-      eg.addColorStop(1, 'rgba(255,40,70,0)');
-      ctx.fillStyle = eg;
-      ctx.beginPath();
-      ctx.arc(ex, 34, 12, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 코어
-    const core = ctx.createRadialGradient(0, 0, 2, 0, 0, 16);
-    core.addColorStop(0, '#fff5f8');
-    core.addColorStop(0.35, '#ff3355');
-    core.addColorStop(1, 'rgba(255,30,60,0)');
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.arc(0, 0, 16, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 포탑
-    ctx.fillStyle = '#4a1020';
-    ctx.fillRect(-52, 6, 16, 26);
-    ctx.fillRect(36, 6, 16, 26);
-    ctx.fillStyle = '#ff8ba0';
-    ctx.fillRect(-48, 28, 8, 4);
-    ctx.fillRect(40, 28, 8, 4);
-
-    // 눈
-    ctx.fillStyle = '#ffd166';
-    ctx.beginPath();
-    ctx.ellipse(-24, -14, 7, 4, 0, 0, Math.PI * 2);
-    ctx.ellipse(24, -14, 7, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 피격 플래시 (몸통 위에 덧씌움)
-    if (b.flash > 0.02) {
-      ctx.globalAlpha = Math.min(0.16, b.flash * 0.16);
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.moveTo(-66, -10);
-      ctx.lineTo(-46, -32);
-      ctx.lineTo(-16, -38);
-      ctx.lineTo(0, -46);
-      ctx.lineTo(16, -38);
-      ctx.lineTo(46, -32);
-      ctx.lineTo(66, -10);
-      ctx.lineTo(48, 30);
-      ctx.lineTo(20, 40);
-      ctx.lineTo(-20, 40);
-      ctx.lineTo(-48, 30);
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-    ctx.restore();
+    const part = key === 'left' ? b.left : b.right;
+    part.hp = 0;
+    part.alive = false;
+    this.breakBossPart(key);
   }
-
-  private drawParticles() {
-    const ctx = this.ctx;
-    for (const p of this.particles) {
-      const a = clamp(p.life / p.max, 0, 1);
-      ctx.globalAlpha = a;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * (0.4 + a * 0.8), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+  debugKillBoss() {
+    if (!this.boss) return;
+    this.boss.core.hp = 0;
+    this.bossDeath();
   }
-
-  private drawPops() {
-    const ctx = this.ctx;
-    ctx.textAlign = 'center';
-    for (const p of this.pops) {
-      const a = clamp(p.life / 0.8, 0, 1);
-      ctx.globalAlpha = a;
-      ctx.fillStyle = p.color;
-      ctx.font = '700 12px Orbitron, system-ui, sans-serif';
-      ctx.fillText(p.text, p.x, p.y);
-    }
-    ctx.globalAlpha = 1;
-    ctx.textAlign = 'left';
+  debugSetBossPhase(phase: 'telegraph' | 'attack' | 'recover') {
+    if (!this.boss) return;
+    this.boss.phase = phase;
+    this.boss.phaseT = 2;
+    this.boss.attackT = 2;
+  }
+  debugGameOver() {
+    if (this.mode !== 'running') return;
+    this.player.hp = 1;
+    this.player.invuln = 0;
+    this.hurt(5);
+  }
+  debugSetTimeScale(x: number) {
+    this.timeScale = x;
+  }
+  debugFireBossAttack(kind: 'fan' | 'laser' | 'burst' | 'spiral') {
+    const b = this.boss;
+    if (!b) return;
+    b.attack = kind;
+    b.phase = 'attack';
+    b.attackT = 2;
+    b.shotT = 0;
+  }
+  debugAdvance(seconds: number) {
+    const steps = Math.round(seconds * 30);
+    for (let i = 0; i < steps; i++) this.update(1 / 30);
+  }
+  debugGodMode(v: boolean) {
+    this.godMode = v;
+    if (v) this.player.hp = this.player.maxHp;
+  }
+  debugKillElite() {
+    if (this.elite) this.damageElite(99999);
+  }
+  debugKillConvoy() {
+    if (this.convoy) this.damageConvoy(99999);
+  }
+  debugSetWeapon(w: WeaponId) {
+    this.player.weapon = w;
+    this.player.fireTimer = 0;
+  }
+  debugSpawnMine() {
+    this.mines.push({ x: this.player.x + 60, y: this.player.y - 120, r: 11, hp: 3, timer: 2.8, max: 2.8, flash: 0 });
   }
 }
 
+
+const hexToRgb = (hex: string) => {
+  const h = hex.replace('#', '');
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)] as [
+    number,
+    number,
+    number,
+  ];
+};
+
+const parseColor = (color: string): [number, number, number] => {
+  if (color.startsWith('rgb')) {
+    const m = color.match(/\d+(\.\d+)?/g);
+    if (m && m.length >= 3) return [Number(m[0]), Number(m[1]), Number(m[2])];
+    return [0, 0, 0];
+  }
+  return hexToRgb(color);
+};
+
+export const mixColor = (a: string, b: string, t: number) => {
+  const ca = parseColor(a);
+  const cb = parseColor(b);
+  const k = clamp(t, 0, 1);
+  const r = Math.round(ca[0] + (cb[0] - ca[0]) * k);
+  const g = Math.round(ca[1] + (cb[1] - ca[1]) * k);
+  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * k);
+  return `rgb(${r},${g},${bl})`;
+};

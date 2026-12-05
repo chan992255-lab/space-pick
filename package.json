@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "스페이스픽 — 우주 로그라이크 슈팅 (SpacePick)",
+  "description": "스타 레이드 — 우주 로그라이크 탄막 슈팅 (STAR RAID)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
