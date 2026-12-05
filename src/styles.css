@@ -481,7 +481,7 @@ button {
 
 .best-card strong {
   font-family: var(--num);
-  font-size: 19px;
+  font-size: 22px;
   color: var(--gold);
   font-variant-numeric: tabular-nums;
 }

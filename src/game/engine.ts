@@ -692,8 +692,9 @@ export class Game {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       this.spawnEnemy(this.pickKind());
-      const base = [0, 0.95, 0.8, 0.6][this.stage] ?? 0.9;
-      this.spawnTimer = base * rand(0.72, 1.2);
+      const base = [0, 0.8, 0.68, 0.5][this.stage] ?? 0.9;
+      const ramp = 1 - Math.min(0.3, (this.stageElapsed / STAGE_SECONDS) * 0.3);
+      this.spawnTimer = base * ramp * rand(0.72, 1.2);
     }
   }
 
@@ -1873,6 +1874,44 @@ export class Game {
     ctx.lineWidth = 2;
     ctx.stroke();
 
+    // 장갑 패널과 측면 포드
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(255,130,155,0.18)';
+    ctx.lineWidth = 1;
+    for (const sx of [-40, -18, 18, 40]) {
+      ctx.beginPath();
+      ctx.moveTo(sx, -44);
+      ctx.lineTo(sx, 42);
+      ctx.stroke();
+    }
+    const panel = ctx.createLinearGradient(0, -46, 0, 10);
+    panel.addColorStop(0, 'rgba(255,180,195,0.22)');
+    panel.addColorStop(1, 'rgba(255,120,150,0)');
+    ctx.fillStyle = panel;
+    ctx.fillRect(-66, -46, 132, 26);
+    ctx.restore();
+
+    ctx.fillStyle = '#3a0d1a';
+    ctx.strokeStyle = 'rgba(255,120,150,0.45)';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.roundRect(side * 52 - 12, 2, 24, 30, 6);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 하단 엔진 불빛
+    for (const ex of [-26, 0, 26]) {
+      const eg = ctx.createRadialGradient(ex, 34, 0, ex, 34, 12);
+      eg.addColorStop(0, 'rgba(255,80,110,0.9)');
+      eg.addColorStop(1, 'rgba(255,40,70,0)');
+      ctx.fillStyle = eg;
+      ctx.beginPath();
+      ctx.arc(ex, 34, 12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // 코어
     const core = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
     core.addColorStop(0, '#fff5f8');
@@ -1900,7 +1939,7 @@ export class Game {
 
     // 피격 플래시 (몸통 위에 덧씌움)
     if (b.flash > 0.02) {
-      ctx.globalAlpha = Math.min(0.55, b.flash * 0.5);
+      ctx.globalAlpha = Math.min(0.22, b.flash * 0.22);
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(-66, -10);
