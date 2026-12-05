@@ -6,7 +6,7 @@
   --pink: #ff5c8a;
   --gold: #ffd166;
   --display: 'Orbitron', 'Noto Sans KR', system-ui, sans-serif;
-  --num: 'Rajdhani', 'Noto Sans KR', system-ui, sans-serif;
+  --num: 'Noto Sans KR', 'Apple SD Gothic Neo', system-ui, sans-serif;
   --sans: 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
   color-scheme: dark;
 }
@@ -164,8 +164,8 @@ button {
 
 .score-value {
   font-family: var(--num);
-  font-weight: 700;
-  font-size: 28px;
+  font-weight: 900;
+  font-size: 26px;
   line-height: 1;
   color: #ffffff;
   text-shadow: 0 0 16px rgba(32, 227, 255, 0.45);
@@ -481,7 +481,8 @@ button {
 
 .best-card strong {
   font-family: var(--num);
-  font-size: 22px;
+  font-size: 20px;
+  font-weight: 900;
   color: var(--gold);
   font-variant-numeric: tabular-nums;
 }
@@ -887,8 +888,8 @@ button {
 
 .result-row strong {
   font-family: var(--num);
-  font-size: 26px;
-  font-weight: 700;
+  font-size: 24px;
+  font-weight: 900;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
 }

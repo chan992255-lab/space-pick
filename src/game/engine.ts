@@ -1852,9 +1852,9 @@ export class Game {
 
     // 본체
     const g = ctx.createLinearGradient(0, -40, 0, 40);
-    g.addColorStop(0, '#5a1a2e');
-    g.addColorStop(0.5, '#2a0812');
-    g.addColorStop(1, '#12040a');
+    g.addColorStop(0, '#43101f');
+    g.addColorStop(0.5, '#1d060e');
+    g.addColorStop(1, '#0b0206');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(-66, -10);
@@ -1886,7 +1886,7 @@ export class Game {
       ctx.stroke();
     }
     const panel = ctx.createLinearGradient(0, -46, 0, 10);
-    panel.addColorStop(0, 'rgba(255,180,195,0.22)');
+    panel.addColorStop(0, 'rgba(255,180,195,0.12)');
     panel.addColorStop(1, 'rgba(255,120,150,0)');
     ctx.fillStyle = panel;
     ctx.fillRect(-66, -46, 132, 26);
@@ -1913,13 +1913,13 @@ export class Game {
     }
 
     // 코어
-    const core = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+    const core = ctx.createRadialGradient(0, 0, 2, 0, 0, 16);
     core.addColorStop(0, '#fff5f8');
     core.addColorStop(0.35, '#ff3355');
     core.addColorStop(1, 'rgba(255,30,60,0)');
     ctx.fillStyle = core;
     ctx.beginPath();
-    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
     ctx.fill();
 
     // 포탑
@@ -1939,7 +1939,7 @@ export class Game {
 
     // 피격 플래시 (몸통 위에 덧씌움)
     if (b.flash > 0.02) {
-      ctx.globalAlpha = Math.min(0.22, b.flash * 0.22);
+      ctx.globalAlpha = Math.min(0.16, b.flash * 0.16);
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(-66, -10);
